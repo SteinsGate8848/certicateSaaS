@@ -524,7 +524,7 @@ export function Topbar() {
 
       {/* Sign-out confirmation dialog. */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
+        <DialogContent className="grid-cols-1">
           <DialogHeader>
             <DialogTitle>{t("signOut.title")}</DialogTitle>
             <DialogDescription>
@@ -532,21 +532,21 @@ export function Topbar() {
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
-            <div className="flex items-center gap-3 rounded-md border border-[var(--color-border)] bg-[var(--color-muted)] px-3 py-2.5">
+            <div className="flex items-start gap-3 rounded-md border border-[var(--color-border)] bg-[var(--color-muted)] px-3 py-2.5">
               <Avatar name={user?.name ?? user?.email ?? "?"} src={avatarUrl} size="md" />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium tracking-tight">
+              <div className="min-w-0 flex-1 wrap-anywhere">
+                <div className="text-sm font-medium tracking-tight">
                   {user?.name ?? user?.email ?? t("unknownUser")}
                 </div>
                 {user?.email && user.name && (
-                  <div className="truncate text-xs text-[var(--color-muted-foreground)]">
+                  <div className="text-xs text-[var(--color-muted-foreground)]">
                     {user.email}
                   </div>
                 )}
+                <code className="mt-1 block font-mono text-[11px] text-[var(--color-muted-foreground)]">
+                  {user?.tenant ?? "—"}
+                </code>
               </div>
-              <code className="rounded bg-[var(--color-muted)] px-1.5 py-0.5 font-mono text-[11px]">
-                {user?.tenant ?? "—"}
-              </code>
             </div>
           </DialogBody>
           <DialogFooter>

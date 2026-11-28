@@ -11,8 +11,9 @@ for (const isNew of [true, false]) {
       contentType: "text/javascript",
       body: `window.google = {accounts:{id:{
         initialize(options) { this.callback = options.callback },
-        renderButton(target) {
+        renderButton(target, options) {
           const button = document.createElement("button");
+          button.style.width = options.width + "px";
           button.textContent = "Continue with Google";
           button.onclick = () => this.callback({credential:"test-sdk-credential"});
           target.appendChild(button);
@@ -30,8 +31,18 @@ for (const isNew of [true, false]) {
       refreshToken: "test-refresh",
     });
     await page.goto("/login");
+    const google = page.getByRole("button", { name: "Continue with Google" });
+    const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+    await expect(google).toBeVisible();
+    for (const width of [360, 1024]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(async () => {
+        const [googleBox, signInBox] = await Promise.all([google.boundingBox(), signIn.boundingBox()]);
+        return googleBox && signInBox ? Math.abs(googleBox.width - signInBox.width) : Infinity;
+      }).toBeLessThanOrEqual(1);
+    }
     const issue = page.waitForRequest(request => request.url().endsWith("/google/issue"));
-    await page.getByRole("button", { name: "Continue with Google" }).click();
+    await google.click();
     if (isNew) await expect(page.getByRole("status").filter({ hasText: "Preparing your workspace" })).toBeVisible();
     expect((await issue).postDataJSON()).toEqual({ credential: "test-sdk-credential" });
     expect((await issue).headers().tenant).toBe("new-workspace");

@@ -32,6 +32,7 @@ export function GoogleSignInButton({ clientId, onCredential, onError }: {
 
   useEffect(() => {
     let active = true;
+    let observer: ResizeObserver | undefined;
     const target = container.current;
     void loadGoogleIdentityServices().then(() => {
       if (!active || !target) return;
@@ -42,13 +43,24 @@ export function GoogleSignInButton({ clientId, onCredential, onError }: {
           if (active && result.credential) receive(result.credential);
         },
       });
-      google.accounts.id.renderButton(target, { type: "standard", theme: "outline", size: "large" });
+      let renderedWidth = 0;
+      observer = new ResizeObserver(([entry]) => {
+        const width = Math.min(400, Math.floor(entry.contentRect.width));
+        if (!active || width <= 0 || width === renderedWidth) return;
+        renderedWidth = width;
+        target.replaceChildren();
+        google.accounts.id.renderButton(target, {
+          type: "standard", theme: "outline", size: "large", shape: "rectangular", width,
+        });
+      });
+      observer.observe(target);
     }).catch(() => { if (active) fail(); });
     return () => {
       active = false;
+      observer?.disconnect();
       target?.replaceChildren();
     };
   }, [clientId]);
 
-  return <div ref={container} />;
+  return <div ref={container} className="w-full min-w-0" />;
 }
