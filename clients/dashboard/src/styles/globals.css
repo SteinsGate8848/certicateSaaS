@@ -2,6 +2,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Match the SDK's medium English button on the very first form paint. */
+.google-sign-in-preview {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid #dadce0;
+  border-radius: 4px;
+  background: white;
+  color: #3c4043;
+  font: 500 14px "Google Sans", Arial, sans-serif;
+  letter-spacing: 0.25px;
+}
+
+.google-sign-in-button:not(:empty):not(:has(iframe)) + .google-sign-in-preview,
+.google-sign-in-button:has(iframe):not(:has([role="button"])) + .google-sign-in-preview {
+  display: none;
+}
+
 /* Google inserts a provisional label while its sign-in iframe loads. Reserve
    the space and show the finished control once. If the frame is blocked,
    keep the SDK's inline sign-in available as a fallback. */
@@ -11,6 +32,14 @@
 
 .google-sign-in-button[data-frame-settled]:has(iframe) [role="button"] {
   animation: google-inline-fallback 0s 2s forwards;
+}
+
+.google-sign-in-button[data-frame-settled]:has(iframe) + .google-sign-in-preview {
+  animation: google-preview-end 0s 2s forwards;
+}
+
+@keyframes google-preview-end {
+  to { visibility: hidden; }
 }
 
 @keyframes google-inline-fallback {

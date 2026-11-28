@@ -3,39 +3,72 @@ import { mockJsonResponse } from "../helpers/api-mocks";
 import { fakeJwt, TENANT_KEY } from "../helpers/auth-seed";
 import { installShellMocks } from "../helpers/shell-mocks";
 
-test("only the finished Google button is visible while its frame loads", async ({ page }) => {
-  await mockJsonResponse(page, "**/api/v1/identity/token/google/config", { clientId: "test-client" });
+test("the English Google button appears with the form and stays in place through SDK startup", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  let releaseConfig!: () => void;
+  const configResponse = new Promise<void>(resolve => { releaseConfig = resolve; });
+  await page.route("**/api/v1/identity/token/google/config", async route => {
+    await configResponse;
+    await route.fulfill({ json: { clientId: "test-client" } });
+  });
+  let releaseSdk!: () => void;
+  const sdkResponse = new Promise<void>(resolve => { releaseSdk = resolve; });
   let releaseFrame!: () => void;
   const frameResponse = new Promise<void>(resolve => { releaseFrame = resolve; });
   await page.route("**/test-google-frame", async route => {
     await frameResponse;
     await route.fulfill({ contentType: "text/html", body: "<button>Sign in with Google</button>" });
   });
-  await page.route("https://accounts.google.com/gsi/client?hl=en", route => route.fulfill({
-    contentType: "text/javascript",
-    body: `window.google = { accounts: { id: {
-      initialize() {},
-      renderButton(target) {
-        const provisional = document.createElement("div");
-        provisional.setAttribute("role", "button");
-        provisional.textContent = "Provisional label";
-        const frame = document.createElement("iframe");
-        frame.style.height = "0px";
-        frame.onload = () => { provisional.remove(); frame.style.height = "32px"; };
-        frame.src = "/test-google-frame";
-        target.append(provisional, frame);
-      }
-    } } };`,
-  }));
+  await page.route("https://accounts.google.com/gsi/client?hl=en", async route => {
+    await sdkResponse;
+    await route.fulfill({
+      contentType: "text/javascript",
+      body: `window.google = { accounts: { id: {
+        initialize() {},
+        renderButton(target) {
+          const provisional = document.createElement("div");
+          provisional.setAttribute("role", "button");
+          provisional.textContent = "Provisional label";
+          const frame = document.createElement("iframe");
+          frame.style.height = "0px";
+          frame.onload = () => { provisional.remove(); frame.style.height = "32px"; };
+          frame.src = "/test-google-frame";
+          target.append(provisional, frame);
+        }
+      } } };`,
+    });
+  });
   await page.goto("/login", { waitUntil: "domcontentloaded" });
   const provisional = page.getByText("Provisional label", { exact: true });
+  const preview = page.getByRole("button", { name: "Sign in with Google", exact: true });
   try {
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(preview).toBeVisible();
+    await expect(preview).toBeDisabled();
+    const box = await preview.boundingBox();
+    const sdkRequested = page.waitForRequest("https://accounts.google.com/gsi/client?hl=en");
+    releaseConfig();
+    await sdkRequested;
+    expect(await preview.boundingBox()).toEqual(box);
+    releaseSdk();
     await expect(provisional).toBeAttached();
     await expect(provisional).toBeHidden();
+    expect(await preview.boundingBox()).toEqual(box);
   } finally {
+    releaseConfig();
+    releaseSdk();
     releaseFrame();
   }
   await expect(page.frameLocator('iframe[src="/test-google-frame"]').getByRole("button")).toBeVisible();
+  await expect(preview).toBeHidden();
+});
+
+test("an empty client ID hides Google sign-in", async ({ page }) => {
+  await mockJsonResponse(page, "**/api/v1/identity/token/google/config", { clientId: "" });
+  const configReceived = page.waitForResponse("**/api/v1/identity/token/google/config");
+  await page.goto("/login");
+  await configReceived;
+  await expect(page.getByRole("region", { name: "Google sign-in" })).toHaveCount(0);
 });
 
 for (const isNew of [true, false]) {

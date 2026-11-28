@@ -60,7 +60,7 @@ export function GoogleWorkspaceLogin({ onSignedIn }: { onSignedIn: () => void })
     }
   }
 
-  if (!config.data?.clientId) return null;
+  if (!config.isPending && !config.data?.clientId) return null;
   return (
     <section className="mt-5 space-y-3 border-t pt-4" aria-label={t("google.title")}>
       {busy ? <p role="status" className="text-sm">{t("google.provisioning")}</p> : challenge ? (
@@ -74,7 +74,7 @@ export function GoogleWorkspaceLogin({ onSignedIn }: { onSignedIn: () => void })
           <Button type="submit">{t("google.continue")}</Button>
         </form>
       ) : (
-        <GoogleSignInButton clientId={config.data.clientId} onCredential={credential => void enter(credential)}
+        <GoogleSignInButton clientId={config.data?.clientId} onCredential={credential => void enter(credential)}
           onError={() => setError(t("google.failed"))} />
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
