@@ -34,19 +34,18 @@ public sealed class CreateTenantCommandHandler(
         var periodStart = timeProvider.GetUtcNow().UtcDateTime;
         var periodEnd = periodStart.AddMonths(term.TermMonths);
 
-        var tenantId = await tenantService.CreateAsync(
-            command.Id,
-            command.Name,
-            command.ConnectionString,
-            command.AdminEmail,
-            command.Issuer,
-            term.Key,
-            periodEnd,
-            cancellationToken).ConfigureAwait(false);
-
-        // Buffer the admin password for IdentityDbInitializer's background seed step,
-        // storing it before StartAsync so the seed never runs ahead of the buffer.
-        passwordBuffer.Store(tenantId, command.AdminPassword);
+        string tenantId;
+        if (command.GoogleOwnerSubject is { } subject)
+        {
+            tenantId = await tenantService.CreateGoogleWorkspaceAsync(command.Id, command.Name, command.AdminEmail,
+                subject, term.Key, periodEnd, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            tenantId = await tenantService.CreateAsync(command.Id, command.Name, command.ConnectionString, command.AdminEmail,
+                command.Issuer, term.Key, periodEnd, cancellationToken).ConfigureAwait(false);
+            passwordBuffer.Store(tenantId, command.AdminPassword);
+        }
 
         var provisioning = await provisioningService.StartAsync(tenantId, cancellationToken).ConfigureAwait(false);
 

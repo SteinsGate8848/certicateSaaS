@@ -1,0 +1,54 @@
+import { useEffect, useEffectEvent, useRef } from "react";
+
+let loading: Promise<void> | undefined;
+
+function loadGoogleIdentityServices(): Promise<void> {
+  if (typeof google !== "undefined" && google.accounts?.id) return Promise.resolve();
+  if (!loading) {
+    loading = new Promise<void>((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        script.remove();
+        loading = undefined;
+        reject(new Error("Google Identity Services unavailable"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return loading;
+}
+
+export function GoogleSignInButton({ clientId, onCredential, onError }: {
+  clientId: string;
+  onCredential: (credential: string) => void;
+  onError: () => void;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const receive = useEffectEvent(onCredential);
+  const fail = useEffectEvent(onError);
+
+  useEffect(() => {
+    let active = true;
+    const target = container.current;
+    void loadGoogleIdentityServices().then(() => {
+      if (!active || !target) return;
+      google.accounts.id.initialize({
+        client_id: clientId,
+        ux_mode: "popup",
+        callback: result => {
+          if (active && result.credential) receive(result.credential);
+        },
+      });
+      google.accounts.id.renderButton(target, { type: "standard", theme: "outline", size: "large" });
+    }).catch(() => { if (active) fail(); });
+    return () => {
+      active = false;
+      target?.replaceChildren();
+    };
+  }, [clientId]);
+
+  return <div ref={container} />;
+}

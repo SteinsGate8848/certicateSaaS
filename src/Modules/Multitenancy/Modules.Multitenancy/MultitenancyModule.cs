@@ -55,6 +55,7 @@ public sealed class MultitenancyModule : IModule
         builder.Services.Configure<TenantBillingOptions>(
             builder.Configuration.GetSection(TenantBillingOptions.SectionName));
 
+        builder.Services.AddScoped<IGoogleMembershipDirectory, GoogleMembershipDirectory>();
         builder.Services.AddScoped<ITenantService, TenantService>();
         builder.Services.AddScoped<ITenantThemeService, TenantThemeService>();
         builder.Services.AddTransient<IConnectionStringValidator, ConnectionStringValidator>();

@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { GoogleWorkspaceLogin } from "@/components/auth/google-workspace-login";
 import { DemoAccountsDialog } from "@/components/auth/demo-accounts-dialog";
 import { TwoFactorStep } from "@/components/auth/two-factor-step";
 import { ApiRequestError } from "@/lib/api-client";
@@ -281,6 +282,8 @@ export function LoginPage() {
                 </Button>
               </div>
             </form>
+
+            <GoogleWorkspaceLogin onSignedIn={() => navigate(from, { replace: true })} />
 
             {/* Demo accounts — runtime-gated (staging on, prod off). */}
             {env.demoMode && (

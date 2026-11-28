@@ -8,6 +8,7 @@ using FSH.Modules.Multitenancy.Contracts;
 using FSH.Modules.Multitenancy.Contracts.Dtos;
 using FSH.Modules.Multitenancy.Contracts.v1.GetTenants;
 using FSH.Modules.Multitenancy.Data;
+using FSH.Modules.Multitenancy.Domain;
 using FSH.Modules.Multitenancy.Features.v1.GetTenants;
 using FSH.Modules.Multitenancy.Localization;
 using FSH.Modules.Multitenancy.Provisioning;
@@ -71,10 +72,18 @@ public sealed class TenantService : ITenantService
         return $"tenant {id} is now activated";
     }
 
-    public async Task<string> CreateAsync(string id,
+    public Task<string> CreateAsync(string id,
         string name,
         string? connectionString,
-        string adminEmail, string? issuer, string planKey, DateTime validUpto, CancellationToken cancellationToken)
+        string adminEmail, string? issuer, string planKey, DateTime validUpto, CancellationToken cancellationToken) =>
+        CreateCoreAsync(id, name, connectionString, adminEmail, issuer, planKey, validUpto, null, cancellationToken);
+
+    public Task<string> CreateGoogleWorkspaceAsync(string id, string name, string adminEmail, string subject, string planKey,
+        DateTime validUpto, CancellationToken cancellationToken = default) =>
+        CreateCoreAsync(id, name, null, adminEmail, null, planKey, validUpto, subject, cancellationToken);
+
+    private async Task<string> CreateCoreAsync(string id, string name, string? connectionString, string adminEmail,
+        string? issuer, string planKey, DateTime validUpto, string? googleSubject, CancellationToken cancellationToken)
     {
         if (connectionString?.Trim() == _config.ConnectionString.Trim())
         {
@@ -88,7 +97,23 @@ public sealed class TenantService : ITenantService
             // the ctor seeds now+1mo, so it would reject a term computed from an earlier 'now'.
             ValidUpto = DateTime.SpecifyKind(validUpto, DateTimeKind.Utc),
         };
-        await _tenantStore.AddAsync(tenant).ConfigureAwait(false);
+        if (googleSubject is null)
+        {
+            await _tenantStore.AddAsync(tenant).ConfigureAwait(false);
+        }
+        else
+        {
+            // Commit ownership with the new tenant, before its background seed job can run.
+            _dbContext.TenantInfo.Add(tenant);
+            _dbContext.Add(new GoogleMembership
+            {
+                Subject = googleSubject,
+                TenantId = tenant.Id,
+                UserId = Guid.NewGuid().ToString(),
+                IsFounder = true,
+            });
+            await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
         await RefreshTenantCacheAsync(tenant).ConfigureAwait(false);
 
         return tenant.Id;

@@ -54,6 +54,26 @@ public sealed class IdentityService : IIdentityService
         var tenant = GetValidatedTenant();
         var user = await FindAndValidateUserByCredentialsAsync(email, password);
 
+        return await ValidateSignInAsync(user, tenant, twoFactorCode, ct).ConfigureAwait(false);
+    }
+
+    public async Task<(string Subject, IEnumerable<Claim> Claims)?> ValidateLinkedUserAsync(
+        string userId, string? twoFactorCode, CancellationToken ct = default)
+    {
+        var tenant = GetValidatedTenant();
+        var user = await _userManager.Users.SingleOrDefaultAsync(u => u.Id == userId, ct).ConfigureAwait(false);
+        if (user is null)
+        {
+            return null;
+        }
+
+        await CheckLockoutAsync(user).ConfigureAwait(false);
+        return await ValidateSignInAsync(user, tenant, twoFactorCode, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(string Subject, IEnumerable<Claim> Claims)> ValidateSignInAsync(
+        FshUser user, AppTenantInfo tenant, string? twoFactorCode, CancellationToken ct)
+    {
         ValidateUserStatus(user);
         ValidateTenantStatus(tenant);
 
@@ -194,17 +214,7 @@ public sealed class IdentityService : IIdentityService
             throw new UnauthorizedException();
         }
 
-        // Lockout check runs BEFORE password check so an attacker can't tell a locked
-        // account from a wrong-password one on every request.
-        if (_userManager.SupportsUserLockout && await _userManager.IsLockedOutAsync(user))
-        {
-            _logger.LogWarning("Login attempted for locked account {UserId}", user.Id);
-            throw new CustomException(
-                "Account is temporarily locked due to too many failed login attempts. Try again later.",
-                errors: null,
-                HttpStatusCode.Locked)
-                .Localized<IdentityResources>("Identity.AccountLocked");
-        }
+        await CheckLockoutAsync(user).ConfigureAwait(false);
 
         if (!await _userManager.CheckPasswordAsync(user, password))
         {
@@ -228,6 +238,21 @@ public sealed class IdentityService : IIdentityService
         }
 
         return user;
+    }
+
+    private async Task CheckLockoutAsync(FshUser user)
+    {
+        // Lockout check runs BEFORE password check so an attacker can't tell a locked
+        // account from a wrong-password one on every request.
+        if (_userManager.SupportsUserLockout && await _userManager.IsLockedOutAsync(user))
+        {
+            _logger.LogWarning("Login attempted for locked account {UserId}", user.Id);
+            throw new CustomException(
+                "Account is temporarily locked due to too many failed login attempts. Try again later.",
+                errors: null,
+                HttpStatusCode.Locked)
+                .Localized<IdentityResources>("Identity.AccountLocked");
+        }
     }
 
     private async Task<FshUser> FindUserByRefreshTokenAsync(string refreshToken, string tenantId, CancellationToken ct)

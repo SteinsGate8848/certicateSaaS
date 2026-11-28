@@ -17,7 +17,7 @@ namespace FSH.Starter.Migrations.PostgreSQL.MultiTenancy
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.8")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -65,6 +65,30 @@ namespace FSH.Starter.Migrations.PostgreSQL.MultiTenancy
                         .IsUnique();
 
                     b.ToTable("Tenants", "tenant");
+                });
+
+            modelBuilder.Entity("FSH.Modules.Multitenancy.Domain.GoogleMembership", b =>
+                {
+                    b.Property<string>("Subject")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("TenantId")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsFounder")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Subject", "TenantId");
+
+                    b.HasIndex("TenantId", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("GoogleMemberships", "tenant");
                 });
 
             modelBuilder.Entity("FSH.Modules.Multitenancy.Domain.TenantExpiryNotice", b =>
@@ -329,6 +353,15 @@ namespace FSH.Starter.Migrations.PostgreSQL.MultiTenancy
                     b.HasIndex("ProvisioningId");
 
                     b.ToTable("TenantProvisioningSteps", "tenant");
+                });
+
+            modelBuilder.Entity("FSH.Modules.Multitenancy.Domain.GoogleMembership", b =>
+                {
+                    b.HasOne("FSH.Framework.Shared.Multitenancy.AppTenantInfo", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("FSH.Modules.Multitenancy.Provisioning.TenantProvisioningStep", b =>

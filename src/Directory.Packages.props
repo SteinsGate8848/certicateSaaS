@@ -49,6 +49,7 @@
     <PackageVersion Include="Finbuckle.MultiTenant.Abstractions" Version="10.1.6" />
     <PackageVersion Include="Finbuckle.MultiTenant.Identity.EntityFrameworkCore" Version="10.1.6" />
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
+    <PackageVersion Include="Google.Apis.Auth" Version="1.78.0" />
     <PackageVersion Include="Hangfire" Version="1.8.25" />
     <PackageVersion Include="Hangfire.Core" Version="1.8.25" />
     <PackageVersion Include="Hangfire.InMemory" Version="1.0.0" />

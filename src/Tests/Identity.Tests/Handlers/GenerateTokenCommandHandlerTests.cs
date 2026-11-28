@@ -8,6 +8,7 @@ using FSH.Modules.Identity.Contracts.DTOs;
 using FSH.Modules.Identity.Contracts.Services;
 using FSH.Modules.Identity.Contracts.v1.Tokens.TokenGeneration;
 using FSH.Modules.Identity.Features.v1.Tokens.TokenGeneration;
+using FSH.Modules.Identity.Services;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -27,7 +28,7 @@ public sealed class GenerateTokenCommandHandlerTests
     private readonly IOutboxStore _outboxStore;
     private readonly IMultiTenantContextAccessor<AppTenantInfo> _multiTenantContextAccessor;
     private readonly ISessionService _sessionService;
-    private readonly ILogger<GenerateTokenCommandHandler> _logger;
+    private readonly ILogger<LoginTokenIssuer> _logger;
     private readonly GenerateTokenCommandHandler _sut;
     private readonly IFixture _fixture;
 
@@ -40,9 +41,9 @@ public sealed class GenerateTokenCommandHandlerTests
         _outboxStore = Substitute.For<IOutboxStore>();
         _multiTenantContextAccessor = Substitute.For<IMultiTenantContextAccessor<AppTenantInfo>>();
         _sessionService = Substitute.For<ISessionService>();
-        _logger = Substitute.For<ILogger<GenerateTokenCommandHandler>>();
+        _logger = Substitute.For<ILogger<LoginTokenIssuer>>();
 
-        _sut = new GenerateTokenCommandHandler(
+        var issuer = new LoginTokenIssuer(
             _identityService,
             _tokenService,
             _securityAudit,
@@ -52,6 +53,7 @@ public sealed class GenerateTokenCommandHandlerTests
             _sessionService,
             _logger);
 
+        _sut = new GenerateTokenCommandHandler(_identityService, _securityAudit, _requestContext, issuer);
         _fixture = new Fixture();
     }
 

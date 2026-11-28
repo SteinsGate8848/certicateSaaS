@@ -271,4 +271,20 @@
   <data name="Identity.InScopeInitializationOnly" xml:space="preserve">
     <value>Method reserved for in-scope initialization</value>
   </data>
+  <data name="Identity.GoogleDisabled" xml:space="preserve">
+    <value>Google sign-in is not configured.</value>
+  </data>
+  <data name="Identity.GoogleInvalid" xml:space="preserve">
+    <value>Google could not verify this sign-in. Choose your Google account again.</value>
+  </data>
+  <data name="Identity.GoogleTenantRequired" xml:space="preserve">
+    <value>Choose an organization workspace to sign in with Google.</value>
+  </data>
+  <data name="Identity.GoogleSetupIncomplete" xml:space="preserve">
+    <value>The workspace has not finished setting up.</value>
+  </data>
+  <data name="Identity.GoogleWorkspaceDenied" xml:space="preserve">
+    <value>This Google account has no access to this workspace.</value>
+  </data>
+
 </root>

@@ -15,6 +15,8 @@ public interface IIdentityService
     Task<(string Subject, IEnumerable<Claim> Claims)?>
         ValidateCredentialsAsync(string email, string password, string? twoFactorCode = null, CancellationToken ct = default);
 
+    Task<(string Subject, IEnumerable<Claim> Claims)?> ValidateLinkedUserAsync(string userId, string? twoFactorCode, CancellationToken ct = default);
+
     /// <summary>
     /// Validates a refresh token and returns its claims if valid.
     /// </summary>

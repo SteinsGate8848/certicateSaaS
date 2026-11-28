@@ -1,4 +1,4 @@
-﻿using FluentValidation;
+using FluentValidation;
 using FSH.Framework.Persistence;
 using FSH.Modules.Multitenancy.Contracts;
 using FSH.Modules.Multitenancy.Contracts.v1.CreateTenant;
@@ -34,7 +34,8 @@ public sealed class CreateTenantCommandValidator : AbstractValidator<CreateTenan
         RuleFor(t => t.AdminPassword).Cascade(CascadeMode.Stop)
             .NotEmpty()
             .MinimumLength(8)
-            .WithMessage(_ => localizer["Validation.AdminPasswordMinLength"]);
+            .WithMessage(_ => localizer["Validation.AdminPasswordMinLength"])
+            .When(command => command.GoogleOwnerSubject is null);
 
         // Optional — null/empty falls back to the configured default plan. When supplied it must be a
         // lowercase plan slug; existence is validated by GetPlanTerm in the handler.

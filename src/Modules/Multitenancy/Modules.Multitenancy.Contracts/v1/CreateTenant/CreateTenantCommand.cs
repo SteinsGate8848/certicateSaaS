@@ -1,4 +1,4 @@
-﻿using Mediator;
+using Mediator;
 
 namespace FSH.Modules.Multitenancy.Contracts.v1.CreateTenant;
 
@@ -9,4 +9,8 @@ public sealed record CreateTenantCommand(
     string AdminEmail,
     string AdminPassword,
     string? Issuer,
-    string? PlanKey = null) : ICommand<CreateTenantCommandResponse>;
+    string? PlanKey = null) : ICommand<CreateTenantCommandResponse>
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? GoogleOwnerSubject { get; init; }
+}

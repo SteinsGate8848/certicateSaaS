@@ -3,6 +3,7 @@ using FSH.Framework.Persistence;
 using FSH.Framework.Shared.Constants;
 using FSH.Framework.Shared.Multitenancy;
 using FSH.Modules.Identity.Domain;
+using FSH.Modules.Multitenancy.Contracts;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -18,6 +19,7 @@ internal sealed class IdentityDbInitializer(
     TimeProvider timeProvider,
     IMultiTenantContextAccessor<AppTenantInfo> multiTenantContextAccessor,
     ITenantInitialPasswordBuffer passwordBuffer,
+    IGoogleMembershipDirectory googleMemberships,
     IConfiguration configuration) : IDbInitializer
 {
     public async Task MigrateAsync(CancellationToken cancellationToken)
@@ -189,24 +191,28 @@ internal sealed class IdentityDbInitializer(
 
     private async Task SeedAdminUserAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(multiTenantContextAccessor.MultiTenantContext.TenantInfo?.Id) || string.IsNullOrWhiteSpace(multiTenantContextAccessor.MultiTenantContext.TenantInfo?.AdminEmail))
+        var tenant = multiTenantContextAccessor.MultiTenantContext.TenantInfo;
+        if (tenant is null || string.IsNullOrWhiteSpace(tenant.Id) || string.IsNullOrWhiteSpace(tenant.AdminEmail))
         {
             return;
         }
 
-        if (await userManager.Users.FirstOrDefaultAsync(u => u.Email == multiTenantContextAccessor.MultiTenantContext.TenantInfo.AdminEmail, cancellationToken)
-            is not FshUser adminUser)
+        string? founderId = await googleMemberships.FindFounderUserIdAsync(tenant.Id, cancellationToken).ConfigureAwait(false);
+        var adminUser = founderId is null
+            ? await userManager.Users.SingleOrDefaultAsync(user => user.Email == tenant.AdminEmail, cancellationToken).ConfigureAwait(false)
+            : await userManager.Users.SingleOrDefaultAsync(user => user.Id == founderId, cancellationToken).ConfigureAwait(false);
+        if (adminUser is null)
         {
-            string adminUserName = $"{multiTenantContextAccessor.MultiTenantContext.TenantInfo?.Id.Trim()}.{RoleConstants.Admin}".ToUpperInvariant();
+            string adminUserName = $"{tenant.Id.Trim()}.{RoleConstants.Admin}".ToUpperInvariant();
             adminUser = new FshUser
             {
-                FirstName = multiTenantContextAccessor.MultiTenantContext.TenantInfo?.Id.Trim().ToUpperInvariant(),
+                FirstName = tenant.Id.Trim().ToUpperInvariant(),
                 LastName = RoleConstants.Admin,
-                Email = multiTenantContextAccessor.MultiTenantContext.TenantInfo?.AdminEmail,
+                Email = tenant.AdminEmail,
                 UserName = adminUserName,
                 EmailConfirmed = true,
                 PhoneNumberConfirmed = true,
-                NormalizedEmail = multiTenantContextAccessor.MultiTenantContext.TenantInfo?.AdminEmail.ToUpperInvariant(),
+                NormalizedEmail = tenant.AdminEmail.ToUpperInvariant(),
                 NormalizedUserName = adminUserName.ToUpperInvariant(),
                 // No default avatar: the asset was never shipped, and baking an absolute
                 // {OriginUrl}/… URL at seed time pinned it to the seeder's localhost origin
@@ -217,18 +223,24 @@ internal sealed class IdentityDbInitializer(
 
             if (logger.IsEnabled(LogLevel.Information))
             {
-                logger.LogInformation("Seeding Default Admin User for '{TenantId}' Tenant.", multiTenantContextAccessor.MultiTenantContext.TenantInfo?.Id);
+                logger.LogInformation("Seeding Default Admin User for '{TenantId}' Tenant.", tenant.Id);
             }
-            var initialPassword = ResolveInitialAdminPassword(multiTenantContextAccessor.MultiTenantContext.TenantInfo!.Id);
-            var password = new PasswordHasher<FshUser>();
-            adminUser.PasswordHash = password.HashPassword(adminUser, initialPassword);
+            if (founderId is not null)
+            {
+                adminUser.Id = founderId;
+            }
+            else
+            {
+                string initialPassword = ResolveInitialAdminPassword(tenant.Id);
+                adminUser.PasswordHash = new PasswordHasher<FshUser>().HashPassword(adminUser, initialPassword);
+            }
             // MUST check IdentityResult: a silent failure (password-policy reject, transient DB error)
             // would mark provisioning "Completed" with no admin user; throwing makes it a retryable Failed.
             var createResult = await userManager.CreateAsync(adminUser);
             if (!createResult.Succeeded)
             {
                 throw new InvalidOperationException(
-                    $"Failed to seed admin user for tenant '{multiTenantContextAccessor.MultiTenantContext.TenantInfo.Id}': "
+                    $"Failed to seed admin user for tenant '{tenant.Id}': "
                     + string.Join("; ", createResult.Errors.Select(e => e.Description)));
             }
         }
@@ -238,7 +250,7 @@ internal sealed class IdentityDbInitializer(
         {
             if (logger.IsEnabled(LogLevel.Information))
             {
-                logger.LogInformation("Assigning Admin Role to Admin User for '{TenantId}' Tenant.", multiTenantContextAccessor.MultiTenantContext.TenantInfo?.Id);
+                logger.LogInformation("Assigning Admin Role to Admin User for '{TenantId}' Tenant.", tenant.Id);
             }
             await userManager.AddToRoleAsync(adminUser, RoleConstants.Admin);
         }

@@ -17,6 +17,9 @@ public interface ITenantService
 
     Task<string> CreateAsync(string id, string name, string? connectionString, string adminEmail, string? issuer, string planKey, DateTime validUpto, CancellationToken cancellationToken);
 
+    Task<string> CreateGoogleWorkspaceAsync(string id, string name, string adminEmail, string subject, string planKey,
+        DateTime validUpto, CancellationToken cancellationToken = default);
+
     Task<string> ActivateAsync(string id, CancellationToken cancellationToken);
 
     Task<string> DeactivateAsync(string id, CancellationToken cancellationToken = default);
