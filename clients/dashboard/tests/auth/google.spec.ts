@@ -11,7 +11,7 @@ test("only the finished Google button is visible while its frame loads", async (
     await frameResponse;
     await route.fulfill({ contentType: "text/html", body: "<button>Sign in with Google</button>" });
   });
-  await page.route("https://accounts.google.com/gsi/client", route => route.fulfill({
+  await page.route("https://accounts.google.com/gsi/client?hl=en", route => route.fulfill({
     contentType: "text/javascript",
     body: `window.google = { accounts: { id: {
       initialize() {},
@@ -46,11 +46,12 @@ for (const isNew of [true, false]) {
     await mockJsonResponse(page, "**/config.json", { apiBase: "", defaultTenant: "root" });
     const route = "**/api/v1/identity/token/google";
     await mockJsonResponse(page, route + "/config", { clientId: "test-client" });
-    await page.route("https://accounts.google.com/gsi/client", request => request.fulfill({
+    await page.route("https://accounts.google.com/gsi/client?hl=en", request => request.fulfill({
       contentType: "text/javascript",
       body: `window.google = {accounts:{id:{
         initialize(options) { this.callback = options.callback },
         renderButton(target, options) {
+          if (options.locale !== "en" || options.text !== "signin_with") throw new Error("Expected English sign-in text");
           const button = document.createElement("button");
           button.style.width = options.width + "px";
           button.textContent = options.size === "medium" ? "Sign in with Google" : "Sign in as returning user";

@@ -7,7 +7,7 @@ function loadGoogleIdentityServices(): Promise<void> {
   if (!loading) {
     loading = new Promise<void>((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "https://accounts.google.com/gsi/client";
+      script.src = "https://accounts.google.com/gsi/client?hl=en";
       script.async = true;
       script.onload = () => resolve();
       script.onerror = () => {
@@ -53,6 +53,7 @@ export function GoogleSignInButton({ clientId, onCredential, onError }: {
         // Google's medium button always shows the generic sign-in label.
         google.accounts.id.renderButton(target, {
           type: "standard", theme: "outline", size: "medium", shape: "rectangular", width,
+          locale: "en", text: "signin_with",
         });
       });
       observer.observe(target);
