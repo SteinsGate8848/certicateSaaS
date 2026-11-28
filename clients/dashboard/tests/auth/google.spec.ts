@@ -14,7 +14,7 @@ for (const isNew of [true, false]) {
         renderButton(target, options) {
           const button = document.createElement("button");
           button.style.width = options.width + "px";
-          button.textContent = "Continue with Google";
+          button.textContent = options.size === "medium" ? "Sign in with Google" : "Sign in as returning user";
           button.onclick = () => this.callback({credential:"test-sdk-credential"});
           target.appendChild(button);
         }
@@ -31,7 +31,7 @@ for (const isNew of [true, false]) {
       refreshToken: "test-refresh",
     });
     await page.goto("/login");
-    const google = page.getByRole("button", { name: "Continue with Google" });
+    const google = page.getByRole("button", { name: "Sign in with Google", exact: true });
     const signIn = page.getByRole("button", { name: "Sign in", exact: true });
     await expect(google).toBeVisible();
     for (const width of [360, 1024]) {

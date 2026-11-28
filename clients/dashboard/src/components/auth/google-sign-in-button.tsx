@@ -49,8 +49,9 @@ export function GoogleSignInButton({ clientId, onCredential, onError }: {
         if (!active || width <= 0 || width === renderedWidth) return;
         renderedWidth = width;
         target.replaceChildren();
+        // Google's medium button always shows the generic sign-in label.
         google.accounts.id.renderButton(target, {
-          type: "standard", theme: "outline", size: "large", shape: "rectangular", width,
+          type: "standard", theme: "outline", size: "medium", shape: "rectangular", width,
         });
       });
       observer.observe(target);
