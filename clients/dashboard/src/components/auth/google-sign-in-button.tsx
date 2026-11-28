@@ -48,6 +48,7 @@ export function GoogleSignInButton({ clientId, onCredential, onError }: {
         const width = Math.min(400, Math.floor(entry.contentRect.width));
         if (!active || width <= 0 || width === renderedWidth) return;
         renderedWidth = width;
+        delete target.dataset.frameSettled;
         target.replaceChildren();
         // Google's medium button always shows the generic sign-in label.
         google.accounts.id.renderButton(target, {
@@ -63,5 +64,12 @@ export function GoogleSignInButton({ clientId, onCredential, onError }: {
     };
   }, [clientId]);
 
-  return <div ref={container} className="w-full min-w-0" />;
+  function markFrameSettled(event: React.SyntheticEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLIFrameElement) event.currentTarget.dataset.frameSettled = "";
+  }
+
+  return (
+    <div ref={container} className="google-sign-in-button min-h-8 w-full min-w-0"
+      onLoadCapture={markFrameSettled} onErrorCapture={markFrameSettled} />
+  );
 }

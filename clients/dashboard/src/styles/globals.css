@@ -2,6 +2,21 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Google inserts a provisional label while its sign-in iframe loads. Reserve
+   the space and show the finished control once. If the frame is blocked,
+   keep the SDK's inline sign-in available as a fallback. */
+.google-sign-in-button:has(iframe) [role="button"] {
+  visibility: hidden;
+}
+
+.google-sign-in-button[data-frame-settled]:has(iframe) [role="button"] {
+  animation: google-inline-fallback 0s 2s forwards;
+}
+
+@keyframes google-inline-fallback {
+  to { visibility: visible; }
+}
+
 /* ============================================================================
    FullStackHero Dashboard — Design Tokens
    ----------------------------------------------------------------------------

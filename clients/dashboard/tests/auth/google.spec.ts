@@ -1,9 +1,48 @@
 import { expect, test } from "@playwright/test";
 import { mockJsonResponse } from "../helpers/api-mocks";
 import { fakeJwt, TENANT_KEY } from "../helpers/auth-seed";
+import { installShellMocks } from "../helpers/shell-mocks";
+
+test("only the finished Google button is visible while its frame loads", async ({ page }) => {
+  await mockJsonResponse(page, "**/api/v1/identity/token/google/config", { clientId: "test-client" });
+  let releaseFrame!: () => void;
+  const frameResponse = new Promise<void>(resolve => { releaseFrame = resolve; });
+  await page.route("**/test-google-frame", async route => {
+    await frameResponse;
+    await route.fulfill({ contentType: "text/html", body: "<button>Sign in with Google</button>" });
+  });
+  await page.route("https://accounts.google.com/gsi/client", route => route.fulfill({
+    contentType: "text/javascript",
+    body: `window.google = { accounts: { id: {
+      initialize() {},
+      renderButton(target) {
+        const provisional = document.createElement("div");
+        provisional.setAttribute("role", "button");
+        provisional.textContent = "Provisional label";
+        const frame = document.createElement("iframe");
+        frame.style.height = "0px";
+        frame.onload = () => { provisional.remove(); frame.style.height = "32px"; };
+        frame.src = "/test-google-frame";
+        target.append(provisional, frame);
+      }
+    } } };`,
+  }));
+  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  const provisional = page.getByText("Provisional label", { exact: true });
+  try {
+    await expect(provisional).toBeAttached();
+    await expect(provisional).toBeHidden();
+  } finally {
+    releaseFrame();
+  }
+  await expect(page.frameLocator('iframe[src="/test-google-frame"]').getByRole("button")).toBeVisible();
+});
 
 for (const isNew of [true, false]) {
   test(`Google signs a ${isNew ? "new" : "returning"} user straight into their workspace`, async ({ page }) => {
+    // The workspace must never send this test's synthetic JWT to a running local API.
+    await page.route("**/api/v1/**", request => request.abort());
+    await installShellMocks(page);
     await mockJsonResponse(page, "**/config.json", { apiBase: "", defaultTenant: "root" });
     const route = "**/api/v1/identity/token/google";
     await mockJsonResponse(page, route + "/config", { clientId: "test-client" });
