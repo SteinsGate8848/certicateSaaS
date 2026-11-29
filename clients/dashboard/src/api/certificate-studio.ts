@@ -54,7 +54,11 @@ export function reviseDraft(id: string, request: RevisionRequest, key: string) {
 export type PublishRequest = { expectedRevision: number; name: string; templateId?: string; expectedLatestVersionId?: string };
 export type TemplateVersion = { templateId: string; templateVersionId: string; versionNumber: number; name: string; thumbnailFileId: string | null; publishedAt: string };
 export type TemplateSummary = { templateId: string; name: string; latestVersionId: string; versionNumber: number; thumbnailFileId: string | null; updatedAt: string };
-type Batch = { batchId: string; name: string; templateVersionId: string };
+export type Batch = {
+  batchId: string; name: string; templateVersionId: string; status: string; dataRevision: number;
+  importId: string | null; validationId: string | null; previewId: string | null; orderId: string | null;
+  latestExportJobId: string | null; activeJobIds: string[];
+};
 
 function pageQuery(pageNumber: number) {
   return new URLSearchParams({ pageNumber: String(pageNumber), pageSize: "20" });

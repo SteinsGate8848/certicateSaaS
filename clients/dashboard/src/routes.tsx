@@ -52,6 +52,7 @@ const ConfirmEmailPage = lazyNamed(
 const OverviewPage = lazyNamed(() => import("@/pages/overview"), "OverviewPage", ["overview"]);
 const TemplatesPage = lazyNamed(() => import("@/pages/studio/templates"), "TemplatesPage", ["studio"]);
 const StudioPage = lazyNamed(() => import("@/pages/studio/studio"), "StudioPage", ["studio"]);
+const BatchPage = lazyNamed(() => import("@/pages/studio/batch"), "BatchPage", ["studio"]);
 const ActivityPage = lazyNamed(() => import("@/pages/activity"), "ActivityPage", ["activity", "audits"]);
 const InvoicesPage = lazyNamed(() => import("@/pages/invoices"), "InvoicesPage", ["subscription"]);
 const InvoiceDetailPage = lazyNamed(() => import("@/pages/invoice-detail"), "InvoiceDetailPage", ["subscription"]);
@@ -178,7 +179,7 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: withSuspense(<OverviewPage />) },
           { path: "templates/:templateId?/:versionId?", element: withSuspense(<TemplatesPage />) },
-          { path: "batches/:batchId/prepare", element: withSuspense(<TemplatesPage />) },
+          { path: "batches/:batchId/prepare", element: withSuspense(<BatchPage />) },
           { path: "studio/:draftId?", element: withSuspense(<StudioPage />) },
           { path: "activity", element: withSuspense(<ActivityPage />) },
           { path: "subscription", element: withSuspense(<SubscriptionPage />) },

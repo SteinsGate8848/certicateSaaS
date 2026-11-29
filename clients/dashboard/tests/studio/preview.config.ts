@@ -8,6 +8,8 @@ import tailwindcss from "@tailwindcss/vite";
 import { fakeJwt, TEST_USER } from "../helpers/auth-seed.ts";
 import type { Draft, EditJob, JobRef, Proposal, RevisionRequest, TemplateVersion } from "../../src/api/certificate-studio.ts";
 import { sampleScene } from "../../src/pages/studio/sample.ts";
+import type { Batch } from "../../src/api/certificate-studio.ts";
+import { batchContract, emptyBatch, sampleCsv } from "./batch-contract.ts";
 
 async function bytes(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -23,7 +25,11 @@ function contract(): Connect.NextHandleFunction {
   const mimeTypes = new Map<string, string>();
   const fileOwners = new Map<string, { draftId: string; category: string; available: boolean }>();
   const versions = new Map<string, TemplateVersion & { scene: Draft["scene"] }>();
-  const batches = new Map<string, { batchId: string; name: string; templateVersionId: string }>();
+  const batches = new Map<string, Batch>();
+  const serveBatch = batchContract(batches, (id, batchId) => {
+    const owner = fileOwners.get(id);
+    return owner?.available && owner.draftId === batchId && owner.category === "certificate-csv" ? files.get(id) ?? null : null;
+  });
   const writes = new Map<string, { raw: string; result: unknown }>();
   const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; partial: boolean; draftId: string }>();
   const intents = new Map<string, { body: string; ref: JobRef }>();
@@ -60,9 +66,21 @@ function contract(): Connect.NextHandleFunction {
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(body));
     };
+    if (route === "/studio-preview/roster.csv") {
+      res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="workshop-roster.csv"' });
+      res.end(sampleCsv());
+      return;
+    }
     if (route === "/studio-preview") {
       const token = fakeJwt({ sub: TEST_USER.sub, name: "Studio preview", tenant: TEST_USER.tenant, exp: Math.floor(Date.now() / 1000) + 86400 });
-      const destination = url.searchParams.has("two") ? "/studio/" + two.draftId : "/studio";
+      let destination = url.searchParams.has("two") ? "/studio/" + two.draftId : "/studio";
+      if (url.searchParams.has("batch")) {
+        const id = randomUUID();
+        versions.set(id, { templateId: randomUUID(), templateVersionId: id, name: "Workshop", versionNumber: 1, publishedAt: new Date().toISOString(), thumbnailFileId: null, scene: sample });
+        const demo = emptyBatch(id, "Workshop roster");
+        batches.set(demo.batchId, demo);
+        destination = "/batches/" + demo.batchId + "/prepare";
+      }
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(`<script>localStorage.setItem("fsh.dashboard.accessToken",${JSON.stringify(token)});localStorage.setItem("fsh.dashboard.tenant","acme");location.replace(${JSON.stringify(destination)});</script>`);
       return;
@@ -88,7 +106,9 @@ function contract(): Connect.NextHandleFunction {
     if (route.endsWith("/tenants/me/status")) return json({ id: "acme", isActive: true, expiryState: "Active" });
     if (route === "/api/v1/files/upload-url") {
       const input = JSON.parse((await bytes(req)).toString());
-      if (!drafts.has(input.ownerId) || input.ownerType !== "CertificateDraft" || input.visibility !== "Private" || !["certificate-reference", "certificate-logo", "certificate-signature"].includes(input.category) || !["image/jpeg", "image/png"].includes(input.contentType)) return json({}, 422);
+      const draftImage = drafts.has(input.ownerId) && input.ownerType === "CertificateDraft" && ["certificate-reference", "certificate-logo", "certificate-signature"].includes(input.category) && ["image/jpeg", "image/png"].includes(input.contentType);
+      const batchCsv = batches.has(input.ownerId) && input.ownerType === "CertificateBatch" && input.category === "certificate-csv" && input.contentType === "text/csv";
+      if (input.visibility !== "Private" || (!draftImage && !batchCsv)) return json({}, 422);
       const uploadKey = String(req.headers["idempotency-key"] ?? randomUUID());
       const fileAssetId = uploadIntents.get(uploadKey) ?? randomUUID();
       uploadIntents.set(uploadKey, fileAssetId);
@@ -132,10 +152,7 @@ function contract(): Connect.NextHandleFunction {
       const version = versions.get(route.split("/").pop()!);
       return version ? json(version) : json({}, 404);
     }
-    if (route.startsWith(base + "/batches/")) {
-      const batch = batches.get(route.split("/").pop()!);
-      return batch ? json(batch) : json({}, 404);
-    }
+    if (route.startsWith(base + "/") && await serveBatch(req, res, url)) return;
     if ((route.endsWith("/publish") || route === base + "/batches") && req.method === "POST") {
       const raw = (await bytes(req)).toString();
       const input = JSON.parse(raw);
@@ -144,7 +161,7 @@ function contract(): Connect.NextHandleFunction {
       if (previous) return raw === previous.raw ? json(previous.result, 201) : json({}, 409);
       if (route.endsWith("/batches")) {
         if (!versions.has(input.templateVersionId)) return json({}, 404);
-        const batch = { batchId: randomUUID(), templateVersionId: input.templateVersionId, name: input.name };
+        const batch = emptyBatch(input.templateVersionId, input.name);
         batches.set(batch.batchId, batch);
         writes.set(key, { raw, result: batch });
         return json(batch, 201);

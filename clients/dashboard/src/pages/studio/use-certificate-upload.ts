@@ -1,16 +1,17 @@
 import { finalizeUpload, getFileMetadata } from "@/api/files";
 import { useFileUpload, UploadError } from "@/hooks/use-file-upload";
 
-export function useDraftAssetUpload(scope: string, draftId: string, role: "reference" | "logo" | "signature") {
+export function useCertificateUpload(scope: string, ownerId: string, role: "reference" | "logo" | "signature" | "csv") {
   const uploader = useFileUpload({
-    ownerType: "CertificateDraft", ownerId: draftId, category: "certificate-" + role, allowedExtensions: [".png", ".jpg", ".jpeg"],
+    ownerType: role === "csv" ? "CertificateBatch" : "CertificateDraft",
+    ownerId, category: "certificate-" + role, allowedExtensions: role === "csv" ? [".csv"] : [".png", ".jpg", ".jpeg"],
   });
   async function upload(file: File) {
     // Matching names may contain different bytes. Only identical content can resume this upload.
     if (file.size > 5 * 1024 * 1024) throw new UploadError("upload.tooLarge", { size: (file.size / 1024 / 1024).toFixed(1) + " MB", limit: "5 MB" });
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
     const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    const slot = JSON.stringify([scope, "upload", draftId, role, file.name, file.type, fingerprint]);
+    const slot = JSON.stringify([scope, "upload", ownerId, role, file.name, file.type, fingerprint]);
     const storedId = sessionStorage.getItem(slot + ".stored");
     if (storedId) {
       // Finalize may have succeeded while the response was lost. Never PUT again to an available asset.

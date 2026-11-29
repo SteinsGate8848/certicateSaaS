@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useDraftAssetUpload } from "./use-draft-asset-upload";
+import { useCertificateUpload } from "./use-certificate-upload";
 import { describeUploadError } from "@/hooks/use-file-upload";
 
 type Props = {
@@ -16,7 +16,7 @@ type Props = {
 export function AssetUpload({ scope, draftId, assetRole: role, adding, disabled, onBusy, onAvailable }: Props) {
   const { t } = useTranslation("studio");
   const { t: common } = useTranslation("common");
-  const { upload, progress, isUploading } = useDraftAssetUpload(scope, draftId, role);
+  const { upload, progress, isUploading } = useCertificateUpload(scope, draftId, role);
   const running = useRef(false);
   const [error, setError] = useState("");
   const canChooseFile = !disabled && !isUploading;

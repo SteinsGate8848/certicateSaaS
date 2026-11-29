@@ -6,20 +6,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/auth/use-auth";
 import { getFileDownloadUrl } from "@/api/files";
-import { createBatch, createDraft, designPermission, viewPermission, listTemplates, listVersions, readBatch, readVersion, type TemplateSummary } from "@/api/certificate-studio";
+import { createBatch, createDraft, designPermission, viewPermission, listTemplates, listVersions, readVersion, type TemplateSummary } from "@/api/certificate-studio";
 import { StudioCanvas } from "./canvas";
 import { useStudioSubmit } from "./use-studio-submit";
 import "./studio.css";
 
 export function TemplatesPage() {
   const { user, permissionsHydrated } = useAuth();
-  const { templateId, versionId, batchId } = useParams();
+  const { templateId, versionId } = useParams();
   const { t } = useTranslation("studio");
   if (!permissionsHydrated || !user) return <p role="status">{t("loading")}</p>;
   if (!user.permissions.includes(viewPermission)) return <p role="alert">{t("templates.denied")}</p>;
   const canDesign = user.permissions.includes(designPermission);
   const scope = JSON.stringify(["templates", user.tenant, user.id]);
-  if (batchId) return <BatchPreparation key={scope + batchId} batchId={batchId} scope={scope} />;
   if (templateId) return <VersionHistory key={scope + templateId} templateId={templateId} versionId={versionId} scope={scope} canDesign={canDesign} />;
   return <Library key={scope} scope={scope} canDesign={canDesign} />;
 }
@@ -141,17 +140,4 @@ function VersionDetail({ templateId, versionId, scope, canDesign }: { templateId
       <Button variant="outline" disabled={write.pending} onClick={editCopy}>{t("templates.edit")}</Button></div>}
     {write.error && <p role="alert">{write.error}</p>}
   </section>;
-}
-
-function BatchPreparation({ batchId, scope }: { batchId: string; scope: string }) {
-  const { t } = useTranslation("studio");
-  const batch = useQuery({ queryKey: ["certificate-batch", scope, batchId], queryFn: () => readBatch(batchId) });
-  if (!batch.data) {
-    if (batch.error) return <p role="alert">{batch.error.message} <Button variant="link" onClick={() => void batch.refetch()}>{t("retry")}</Button></p>;
-    return <p role="status">{t("loading")}</p>;
-  }
-  return <main className="space-y-3"><h1 className="text-2xl font-semibold">{t("batch.prepare")}</h1>
-    <h2>{batch.data.name}</h2><p>{t("batch.version", { id: batch.data.templateVersionId })}</p>
-    <Link className="underline" to="/templates">{t("templates.title")}</Link>
-  </main>;
 }

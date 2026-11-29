@@ -6,7 +6,7 @@ import { ChevronRight, FilePlus2, Image as ImageIcon, Layers, Redo2, ScanText, S
 import { useAuth } from "@/auth/use-auth";
 import { createDraft, designPermission, readDraft, saveDraft, type Draft, type Proposal, type SceneElement } from "@/api/certificate-studio";
 import { Button } from "@/components/ui/button";
-import { useDraftAssetUpload } from "./use-draft-asset-upload";
+import { useCertificateUpload } from "./use-certificate-upload";
 import { useStudioSubmit } from "./use-studio-submit";
 import { StudioCanvas } from "./canvas";
 import { AssetUpload } from "./asset-upload";
@@ -93,7 +93,7 @@ function InitializeDraft({ initial, scope }: { initial: Draft; scope: string }) 
   const [attempt, setAttempt] = useState(0);
   const [initializing, setInitializing] = useState(() => !!sessionStorage.getItem(scope + ".sample"));
   const running = useRef(false);
-  const { upload } = useDraftAssetUpload(scope, initial.draftId, "signature");
+  const { upload } = useCertificateUpload(scope, initial.draftId, "signature");
   const uploadRef = useRef(upload);
   useEffect(() => { uploadRef.current = upload; }, [upload]);
 
