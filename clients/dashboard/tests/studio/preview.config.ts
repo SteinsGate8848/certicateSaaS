@@ -29,7 +29,7 @@ function contract(): Connect.NextHandleFunction {
   const serveBatch = batchContract(batches, (id, batchId) => {
     const owner = fileOwners.get(id);
     return owner?.available && owner.draftId === batchId && owner.category === "certificate-csv" ? files.get(id) ?? null : null;
-  });
+  }, (id) => versions.get(id)!.scene.fields);
   const writes = new Map<string, { raw: string; result: unknown }>();
   const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; partial: boolean; draftId: string }>();
   const intents = new Map<string, { body: string; ref: JobRef }>();

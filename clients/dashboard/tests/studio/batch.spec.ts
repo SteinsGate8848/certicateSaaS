@@ -26,6 +26,41 @@ async function importSample(page: Page) {
   await expect(page.getByText("Imported roster · 100 records")).toBeVisible();
 }
 
+test("100 records, editable suggestion, validation counts and ready selection", async ({ page }) => {
+  test.setTimeout(70000);
+  const validations: Record<string, unknown>[] = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/validations")) validations.push(req.postDataJSON());
+  });
+  await importSample(page);
+  const field = page.getByRole("combobox", { name: "Recipient name" });
+  await expect(field.getByRole("option", { name: "C · Notes" })).toHaveCount(1);
+  await expect(field.getByRole("option", { name: "D · Notes" })).toHaveCount(1);
+  await field.selectOption("");
+  await page.getByRole("button", { name: "Confirm rules and validate" }).click();
+  await expect(field).toBeFocused();
+  await field.selectOption("c1");
+  await page.getByLabel("Describe which records to keep").fill("Only people marked present");
+  await page.getByRole("button", { name: "Suggest filters" }).click();
+  await expect(page.getByText("Keep rows where Attendance is Present.")).toBeVisible();
+  expect(validations).toHaveLength(0);
+  await page.getByRole("button", { name: "Use these conditions" }).click();
+  await expect(page.getByLabel("Column for condition 1")).toHaveValue("c2");
+  await page.getByRole("button", { name: "Confirm rules and validate" }).click();
+  await page.getByRole("link", { name: "View validation results" }).click();
+  expect(validations[0]).toMatchObject({ mapping: [{ fieldKey: "recipientName", columnId: "c1" }], dateInputFormat: "yyyy-MM-dd", filters: [{ columnId: "c2", op: "equals", value: "Present" }] });
+  for (const label of ["Ready · 92", "Needs review · 2", "Blocked · 4", "Excluded · 2"]) {
+    await expect(page.getByRole("button", { name: label, exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Select all ready records" }).click();
+  await expect(page.getByText("Selected for export · 92")).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Participant 27", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Excluded · 2" }).click();
+  await expect(page.getByRole("cell", { name: "FILTER_NOT_MATCHED" })).toHaveCount(2);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+});
+
 test("preview is local, rejects invalid quoting, and resumes a private upload across lost import acknowledgement", async ({ page }) => {
   test.setTimeout(45000);
   let uploads = 0;
@@ -50,6 +85,9 @@ test("preview is local, rejects invalid quoting, and resumes a private upload ac
   expect(uploads).toBe(1);
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
+  const field = page.getByRole("combobox", { name: "Recipient name" });
+  await expect(field).toHaveValue("");
+  await field.selectOption("c1");
   await choose(page, sampleCsv());
   await expect(page.getByRole("button", { name: "Upload and import" })).toBeDisabled();
   await page.getByRole("checkbox", { name: /Replace the roster/ }).check();
@@ -72,7 +110,7 @@ test("batch viewers can read an existing roster, and the server can restrict rep
     await viewer.goto(origin + "/studio-preview");
     await viewer.waitForURL(origin + "/studio");
     await viewer.goto(page.url());
-    await expect(viewer.getByLabel("Choose a UTF-8 CSV file")).toBeDisabled();
+    await expect(viewer.getByRole("button", { name: "Confirm rules and validate" })).toBeDisabled();
     await expect(viewer.getByText("Imported roster · 100 records")).toBeVisible();
   } finally { await viewer.close(); }
 });

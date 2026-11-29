@@ -1,14 +1,22 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useMatch, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/auth/use-auth";
 import { ApiRequestError } from "@/lib/api-client";
-import { designPermission, readBatch, viewPermission } from "@/api/certificate-studio";
-import { readBatchJob, readRoster, startBatchJob, type BatchCommand, type BatchJob } from "@/api/certificate-batches";
+import { designPermission, readBatch, readVersion, viewPermission } from "@/api/certificate-studio";
+import { readBatchJob, readRoster, rowStatuses, startBatchJob, type BatchCommand, type BatchJob, type Rules, type Suggestion, type Validation } from "@/api/certificate-batches";
 import { useStudioSubmit } from "./use-studio-submit";
-import { RosterUpload, SampleTable } from "./roster-upload";
+import { RosterUpload } from "./roster-upload";
+import { RosterRules } from "./roster-rules";
+import { RosterReview } from "./roster-review";
+
+function stored<T>(key: string): T | undefined {
+  const raw = sessionStorage.getItem(key);
+  return raw ? JSON.parse(raw) as T : undefined;
+}
+
 function JobProgress({ id, scope, onDone }: { id: string; scope: string; onDone: (job: BatchJob) => void }) {
   const { t } = useTranslation("studio");
   const job = useQuery({
@@ -32,20 +40,26 @@ function JobProgress({ id, scope, onDone }: { id: string; scope: string; onDone:
 }
 
 export function BatchPage() {
+  const review = !!useMatch("/batches/:batchId/review");
   const { user, permissionsHydrated } = useAuth();
   const { batchId } = useParams();
   const { t } = useTranslation("studio");
   if (!user || !permissionsHydrated) return <p role="status">{t("loading")}</p>;
   if (!batchId || !user.permissions.includes(viewPermission)) return <p role="alert">{t("templates.denied")}</p>;
   const scope = JSON.stringify(["batch", user.tenant, user.id, batchId]);
-  return <Workspace key={scope} id={batchId} scope={scope} canEdit={user.permissions.includes(designPermission)} />;
+  return <Workspace key={scope} id={batchId} scope={scope} review={review} canEdit={user.permissions.includes(designPermission)} />;
 }
 
-function Workspace({ id, scope, canEdit }: { id: string; scope: string; canEdit: boolean }) {
+function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; review: boolean; canEdit: boolean }) {
   const { t } = useTranslation("studio");
+  const { hash, search } = useLocation();
+  const requestedStatus = new URLSearchParams(search).get("status");
+  const initialStatus = rowStatuses.find((s) => s === requestedStatus) ?? "ready";
   const batchKey = ["batch", scope];
   const batch = useQuery({ queryKey: batchKey, queryFn: () => readBatch(id), refetchOnWindowFocus: false });
   const detail = batch.data;
+  const version = useQuery({ queryKey: ["batch-version", scope, detail?.templateVersionId], enabled: !!detail,
+    queryFn: () => readVersion(detail!.templateVersionId) });
   const roster = useQuery({ queryKey: ["batch-roster", scope, detail?.importId, detail?.dataRevision], enabled: !!detail?.importId,
     queryFn: () => readRoster(id, detail!.importId!) });
   const write = useStudioSubmit<BatchCommand>(scope);
@@ -61,6 +75,14 @@ function Workspace({ id, scope, canEdit }: { id: string; scope: string; canEdit:
   const locked = importLocked || ["locked", "issued", "exporting", "completed"].includes(detail?.status.toLowerCase() ?? "");
   const importSlot = scope + ".import." + detail?.importId;
   const revisionSlot = importSlot + "." + detail?.dataRevision;
+  const rules = roster.data?.confirmedRules ?? stored<Rules>(revisionSlot + ".rules");
+  const suggestion = stored<Suggestion>(revisionSlot + ".suggestion") ?? null;
+  const validation = stored<Validation>(scope + ".validation." + detail?.validationId);
+
+  useEffect(() => {
+    if (hash && roster.data) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash, roster.data]);
+
   function rememberJob(jobId: string) {
     sessionStorage.setItem(jobSlot, jobId);
     setLocalJob(jobId);
@@ -73,6 +95,10 @@ function Workspace({ id, scope, canEdit }: { id: string; scope: string; canEdit:
   async function start(command: BatchCommand) {
     setNotice("");
     await write.submit(command, async (request, key) => {
+      if (request.action === "validations") {
+        const { mapping, filters, dateInputFormat } = request.body;
+        sessionStorage.setItem(revisionSlot + ".submitted", JSON.stringify({ mapping, filters, dateInputFormat }));
+      }
       try {
         const ref = await startBatchJob(id, request, key);
         sessionStorage.setItem(scope + ".source." + ref.jobId, revisionSlot);
@@ -93,31 +119,54 @@ function Workspace({ id, scope, canEdit }: { id: string; scope: string; canEdit:
         if (prefixes.some((prefix) => key.startsWith(prefix))) sessionStorage.removeItem(key);
       }
     }
+    if (job.kind === "filterSuggestion" && job.result) {
+      sessionStorage.setItem(source + ".suggestion", JSON.stringify(job.result));
+    }
+    if (job.kind === "validate" && job.result) {
+      const { validationId, dataRevision } = job.result;
+      const confirmed = sessionStorage.getItem(source + ".submitted");
+      if (confirmed && source.startsWith(importSlot + ".")) sessionStorage.setItem(importSlot + "." + dataRevision + ".rules", confirmed);
+      if (detail?.validationId && detail.validationId !== validationId) sessionStorage.removeItem(scope + ".selection." + detail.validationId);
+      sessionStorage.setItem(scope + ".validation." + validationId, JSON.stringify(job.result));
+    }
     setFinished((ids) => [...ids, job.jobId]);
     if (sessionStorage.getItem(jobSlot) === job.jobId) { sessionStorage.removeItem(jobSlot); setLocalJob(null); }
     sessionStorage.removeItem(scope + ".source." + job.jobId);
     void batch.refetch();
   }
-  const loadErrors = [batch, ...(detail?.importId ? [roster] : [])].filter((q) => q.error);
-  const imported = roster.data;
+  const base = "/batches/" + encodeURIComponent(id);
+  const loadErrors = [batch, ...(detail?.importId ? [version, roster] : [])].filter((q) => q.error);
   return <main className="mx-auto w-full max-w-5xl space-y-5">
     <header className="space-y-2"><Link className="text-sm underline" to="/templates">{t("templates.title")}</Link>
-      <h1 className="text-2xl font-semibold">{t("batch.prepare")}</h1>
-      {detail && <><h2>{detail.name}</h2><p className="break-all text-sm text-muted-foreground">{t("batch.version", { id: detail.templateVersionId })}</p></>}
+      <h1 className="text-2xl font-semibold">{t(review ? "review.title" : "batch.prepare")}</h1>
+      {detail && <><h2>{detail.name}</h2><p className="break-all text-sm text-muted-foreground">{t("batch.version", { id: detail.templateVersionId })}</p>
+        <nav className="flex gap-4"><Link className="underline" aria-current={!review ? "page" : undefined} to={base + "/prepare"}>{t("batch.prepare")}</Link>
+          <Link className="underline" aria-current={review ? "page" : undefined} to={base + "/review"}>{t("review.title")}</Link></nav></>}
     </header>
     {loadErrors.map((q, i) => <p key={i} role="alert">{q.error?.message} <Button variant="link" onClick={() => void q.refetch()}>{t("retry")}</Button></p>)}
-    {(!detail && !batch.error || detail?.importId && roster.isPending) && <p role="status">{t("loading")}</p>}
+    {(!detail && !batch.error || detail?.importId && (roster.isPending || version.isPending)) && <p role="status">{t("loading")}</p>}
     {detail && jobs.map((job) => <JobProgress key={job} id={job} scope={scope} onDone={complete} />)}
     {write.error && <p role="alert">{write.error}</p>}
     {conflict && <p role="alert">{t("batch.conflict")} <Button variant="outline" onClick={() => void batch.refetch().then((result) => {
       if (result.isSuccess) { setConflict(false); write.clearError(); }
     })}>{t("reload")}</Button></p>}
     {notice && <p role="status">{notice}</p>}
-    {detail && <RosterUpload key={detail.dataRevision} batch={detail} scope={scope} disabled={disabled} locked={locked}
+    {detail && !review && <RosterUpload key={detail.dataRevision} batch={detail} scope={scope} disabled={disabled} locked={locked}
       onImport={(fileAssetId) => start({ action: "imports", body: { fileAssetId, expectedDataRevision: detail.dataRevision } })} />}
-    {imported && <section className="rounded-lg border bg-card p-5">
-      <h2 className="text-lg font-semibold">{t("csv.summary", { count: imported.recordCount })}</h2>
-      <SampleTable headers={imported.columns.map((c) => c.header)} samples={imported.samples.map((row) => imported.columns.map((c) => row.values[c.id] ?? ""))} />
+    {detail?.importId && roster.data && version.data && !review && <RosterRules key={revisionSlot} roster={roster.data} fields={version.data.scene.fields}
+      initial={rules} disabled={disabled} suggestion={suggestion}
+      onSuggest={(prompt) => void start({ action: "filter-suggestions", body: { importId: detail.importId!, expectedDataRevision: detail.dataRevision, prompt } })}
+      onValidate={(confirmed) => void start({ action: "validations", body: { importId: detail.importId!, expectedDataRevision: detail.dataRevision, ...confirmed } })} />}
+    {detail?.validationId && !review && <section className="space-y-2">
+      {validation && <nav className="flex flex-wrap gap-4">{rowStatuses.map((status) =>
+        <Link key={status} className="underline" to={base + "/review?status=" + status}>{t(`row.${status}`)} · {validation.counts[status]}</Link>
+      )}</nav>}
+      <Button asChild><Link to={base + "/review"}>{t("review.open")}</Link></Button>
     </section>}
+    {detail && review && !detail.validationId && <p>{t("review.pending")} <Link className="underline" to={base + "/prepare#mapping"}>{t("rules.mapping")}</Link></p>}
+    {detail?.validationId && roster.data && review && <>
+      <RosterReview key={detail.validationId} scope={scope} batchId={id} roster={roster.data} validationId={detail.validationId}
+        counts={validation?.counts} disabled={disabled} initialStatus={initialStatus} />
+    </>}
   </main>;
 }

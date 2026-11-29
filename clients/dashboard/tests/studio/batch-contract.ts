@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Batch } from "../../src/api/certificate-studio.ts";
-import type { BatchJob, Column, Roster, SampleRow } from "../../src/api/certificate-batches.ts";
+import type { Batch, Scene } from "../../src/api/certificate-studio.ts";
+import type { BatchJob, Column, Filter, Issue, Roster, Row, Rules } from "../../src/api/certificate-batches.ts";
 import { columnLetter, csvRecords } from "../../src/pages/studio/roster-csv.ts";
 
 export function emptyBatch(templateVersionId: string, name: string): Batch {
@@ -20,8 +20,8 @@ export function sampleCsv() {
   return "\ufeff" + lines.join("\r\n");
 }
 
-type SourceRow = SampleRow & { start: number; end: number };
-type Import = { roster: Roster; rows: SourceRow[] };
+type SourceRow = Row & { start: number; end: number };
+type Import = { roster: Roster; rows: SourceRow[]; rules?: Rules; acknowledged: Set<string>; issues: Issue[] };
 function parse(buffer: Buffer): Import {
   const iter = csvRecords(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
   const header = iter.next();
@@ -29,15 +29,61 @@ function parse(buffer: Buffer): Import {
   const columns: Column[] = header.value.values.map((name, i) => ({ id: "c" + (i + 1), header: name, letter: columnLetter(i) }));
   const rows = Array.from(iter, ({ values, start, end }, i): SourceRow => ({
     rowId: "r" + (i + 1), recordNumber: i + 1, start, end, values: Object.fromEntries(columns.map((c, n) => [c.id, values[n] ?? ""])),
+    status: "ready", reasonCodes: [],
   }));
   if (!rows.length) throw new Error("Missing CSV records.");
   const name = columns.find((c) => c.header === "Full Name");
   return { roster: { importId: randomUUID(), dataRevision: 0, recordCount: rows.length, columns, samples: [],
     suggestedMappings: name ? [{ fieldKey: "recipientName", columnId: name.id, reason: "Full Name matches the recipient field." }] : [],
-  }, rows };
+  }, rows, issues: [], acknowledged: new Set() };
 }
 
-export function batchContract(batches: Map<string, Batch>, csv: (file: string, owner: string) => Buffer | null) {
+function matches(row: Row, { columnId, op, value }: Filter) {
+  const actual = row.values[columnId];
+  switch (op) {
+    case "equals": return actual === value;
+    case "notEquals": return actual !== value;
+    case "isEmpty": return !actual;
+    case "isNotEmpty": return !!actual;
+  }
+}
+
+function validate(data: Import, rules: Rules, fields: Scene["fields"]) {
+  const counts = { total: data.rows.length, ready: 0, review: 0, blocked: 0, excluded: 0 };
+  data.issues = [];
+  const eligible = data.rows.filter((row) => rules.filters.every((filter) => matches(row, filter)));
+  const names = new Map<string, number>();
+  const nameColumn = rules.mapping.find((m) => m.fieldKey === "recipientName")?.columnId;
+  if (nameColumn) for (const row of eligible) {
+    const name = row.values[nameColumn];
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  const eligibleIds = new Set(eligible.map((row) => row.rowId));
+  for (const row of data.rows) {
+    const issues: Issue[] = [];
+    if (eligibleIds.has(row.rowId)) for (const map of rules.mapping) {
+      const col = data.roster.columns.find((c) => c.id === map.columnId)!;
+      const field = fields.find((f) => f.key === map.fieldKey)!;
+      const rawValue = row.values[col.id];
+      const missing = field.required && !rawValue.trim();
+      const duplicate = field.key === "recipientName" && (names.get(rawValue) ?? 0) > 1;
+      if (!missing && !duplicate) continue;
+      const code = missing ? "REQUIRED_VALUE_MISSING" : "DUPLICATE_NAME";
+      const issueId = [row.rowId, col.id, code].join("-");
+      if (!missing && data.acknowledged.has(issueId)) continue;
+      issues.push({ issueId, scope: "cell", severity: missing ? "error" : "warning", code, rowId: row.rowId, recordNumber: row.recordNumber,
+        sourceLineStart: row.start, sourceLineEnd: row.end, columnId: col.id, columnLetter: col.letter, columnHeader: col.header, fieldKey: field.key, rawValue,
+        message: missing ? field.label + " is required." : "This name occurs more than once.", suggestion: missing ? "Enter the name as it should appear." : "Check the original roster before confirming." });
+    }
+    row.status = !eligibleIds.has(row.rowId) ? "excluded" : issues.some((i) => i.severity === "error") ? "blocked" : issues.length ? "review" : "ready";
+    row.reasonCodes = row.status === "excluded" ? ["FILTER_NOT_MATCHED"] : issues.map((i) => i.code);
+    data.issues.push(...issues);
+    counts[row.status]++;
+  }
+  return counts;
+}
+
+export function batchContract(batches: Map<string, Batch>, csv: (file: string, owner: string) => Buffer | null, fields: (version: string) => Scene["fields"]) {
   const rosters = new Map<string, Import>();
   const jobs = new Map<string, { batch: Batch; job: BatchJob; execute: () => void; polls: number }>();
   const intents = new Map<string, { raw: string; result: unknown; status: number }>();
@@ -69,8 +115,14 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
     if (req.method === "GET") {
       if (!action) return send(batch);
       if (!data) return send({}, 404);
-      if (action === "imports" && parts[3] === batch.importId) return send({ ...data.roster, dataRevision: batch.dataRevision, samples: data.rows.slice(0, 5) });
-      return send({}, 404);
+      if (action === "imports" && parts[3] === batch.importId) return send({ ...data.roster, confirmedRules: data.rules, dataRevision: batch.dataRevision, samples: data.rows.slice(0, 5) });
+      if (!batch.validationId || url.searchParams.get("validationId") !== batch.validationId) return send({}, 409);
+      if (action !== "rows") return send({}, 404);
+      const items = data.rows.filter((r) => r.status === url.searchParams.get("status"));
+      const pageNumber = Number(url.searchParams.get("pageNumber"));
+      const pageSize = Number(url.searchParams.get("pageSize"));
+      return send({ items: items.slice((pageNumber - 1) * pageSize, pageNumber * pageSize), pageNumber, pageSize, totalCount: items.length,
+        totalPages: Math.ceil(items.length / pageSize), hasNext: items.length > pageNumber * pageSize, hasPrevious: pageNumber > 1 });
     }
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string") return send({}, 400);
@@ -99,6 +151,24 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
         batch.previewId = null;
         rosters.set(batch.importId, next);
         imported.result = { importId: batch.importId, dataRevision: ++batch.dataRevision, recordCount: next.rows.length };
+      };
+    } else if (action === "filter-suggestions" && data) {
+      const suggested: BatchJob = { ...common, kind: "filterSuggestion" };
+      job = suggested;
+      execute = () => {
+        const col = data.roster.columns.find((c) => c.header === "Attendance");
+        if (!col) throw new Error("Choose the filter column manually.");
+        suggested.result = { filters: [{ columnId: col.id, op: "equals", value: "Present" }], explanation: "Keep rows where Attendance is Present." };
+      };
+    } else if (action === "validations" && data) {
+      const checked: BatchJob = { ...common, kind: "validate" };
+      job = checked;
+      execute = () => {
+        const rules = { mapping: input.mapping, filters: input.filters, dateInputFormat: input.dateInputFormat };
+        if (JSON.stringify(rules) !== JSON.stringify(data.rules)) batch.dataRevision++;
+        data.rules = rules;
+        batch.validationId = randomUUID();
+        checked.result = { validationId: batch.validationId, dataRevision: batch.dataRevision, counts: validate(data, rules, fields(batch.templateVersionId)) };
       };
     } else return send({}, 404);
     jobs.set(job.jobId, { batch, job, execute, polls: 0 });
