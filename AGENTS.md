@@ -96,6 +96,8 @@ Single long-lived branch: **`main`** (the default) — there is **no `develop`**
 
 ## Rules index — read the relevant file before you work
 
+For all C#, TypeScript, and React changes, read the [code readability rules](.agents/rules/readability.md) alongside the area-specific rules below.
+
 **Backend / cross-cutting** (`.agents/rules/`)
 
 | Working on… | Read |

@@ -18,6 +18,21 @@ _logger.LogInformation($"Cleaned up {count} sessions");   // breaks structured l
 
 Build runs with `TreatWarningsAsErrors` — interpolated log calls won't even compile clean under analysis.
 
+## Logging business operations
+
+Log the outcome when a key business state changes, a batch finishes, or an external dependency fails. Choose a level based on the impact on the operation. Configure `Serilog:MinimumLevel` and each sink's minimum level per environment.
+
+| Level | When to use it | Certificate batch example |
+|---|---|---|
+| `Debug` | Details useful during an investigation | Record the email retry attempt number and the provider's error code. |
+| `Information` | A significant outcome in the normal workflow | Report how many certificates were issued and how many recipients were skipped under the eligibility rules. |
+| `Warning` | The workflow can continue with degraded service | The email provider is unavailable and notifications have been queued for later delivery. |
+| `Error` | An operation has failed and needs investigation or intervention | After the final email retry fails, identify the affected batch and report the delivery failure. If the issued certificates remain valid, make that clear. |
+
+- **Batch summaries.** Log one summary when the batch finishes. Count expected skips in that summary. Use a stable template such as `"Certificate batch {BatchId} completed with {IssuedCount} issued and {SkippedCount} skipped"`.
+- **Exceptions.** Log the exception once in the layer that handles the final failure. Pass the exception object to preserve its stack trace. If a handler propagates the exception to the global exception handler, let the global handler log it. A background job that handles its own final failure should log the exception with the affected business ID.
+- **Fields.** Prefer business IDs, counts, outcomes, and error codes. Exclude tokens, recipient email lists, questionnaire answers, and full request or response bodies. When reviewing logs for personal data, include the request properties that Serilog adds automatically (see below).
+
 ## Serilog
 
 `AddHeroLogging()` reads the `Serilog` config section (Console sink by default), attaches `HttpRequestContextEnricher` (adds `RequestMethod`/`RequestPath`/`UserAgent` + `UserId`/`Tenant`/`UserEmail` when authenticated), overrides Microsoft/EF/Hangfire/Finbuckle to higher levels, and excludes the `ExceptionHandlerMiddleware` source (the global handler logs exceptions itself — don't double-log).
