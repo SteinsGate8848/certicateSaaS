@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FilePlus2, Image as ImageIcon, Layers, ScanText, SlidersHorizontal, Type, Undo2 } from "lucide-react";
 import { useAuth } from "@/auth/use-auth";
-import { createDraft, designPermission, readDraft, saveDraft, type Draft, type SceneElement } from "@/api/certificate-studio";
+import { createDraft, designPermission, readDraft, saveDraft, type Draft, type Proposal, type SceneElement } from "@/api/certificate-studio";
 import { Button } from "@/components/ui/button";
 import { useFileUpload } from "@/hooks/use-file-upload";
 import { StudioCanvas } from "./canvas";
 import { Inspector } from "./inspector";
+import { RevisionPanel } from "./revision-panel";
 import { demoSignature, paperPresets, sampleScene } from "./sample";
 import { ApiRequestError } from "@/lib/api-client";
 import { useDraftEditor } from "./use-draft-editor";
@@ -145,9 +146,11 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
   const { t } = useTranslation("studio");
   const editor = useDraftEditor(initial);
   const [selected, setSelected] = useState<string>();
-  const scene = editor.scene;
+  const [proposal, setProposal] = useState<Proposal | null>(null);
+  const preview = useCallback((next: Proposal | null) => setProposal(next), []);
+  const scene = proposal?.scene ?? editor.scene;
   const element = scene.elements.find((item) => item.id === selected);
-  const readOnly = editor.busy;
+  const readOnly = !!proposal || editor.busy;
   const blocked = editor.status === "conflict" || editor.status === "failed";
   function changeElement(next: SceneElement) {
     if (readOnly || next.locked) return;
@@ -168,16 +171,19 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
       {editor.status === "conflict" && <p>{t("conflict.detail")}</p>}
       {editor.error}
       {editor.status === "failed" && <Button variant="outline" size="sm" onClick={editor.retry}>{t("retry")}</Button>}
-      <Button variant="outline" size="sm" disabled={editor.busy} onClick={() => void editor.replaceFromServer()}>{t("reload")}</Button>
+      <Button variant="outline" size="sm" disabled={editor.busy} onClick={async () => { if (await editor.replaceFromServer()) preview(null); }}>{t("reload")}</Button>
     </div>}
     {!blocked && editor.error && <p role="alert">{editor.error}</p>}
     <div className="studio-panels rounded-xl border bg-card shadow-sm">
+      <RevisionPanel scope={scope} draftId={initial.draftId} selected={selected} revision={editor.revision}
+        saved={editor.status === "saved"} disabled={editor.busy || blocked} flush={editor.flush} apply={editor.replaceFromServer}
+        preview={preview} showingCandidate={!!proposal} reportConflict={editor.reportConflict} />
       <section className="studio-preview" aria-label={t("preview")}>
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3 text-sm">
-          <h2 className="flex items-center gap-2 font-semibold"><ScanText className="size-4" aria-hidden />{t("preview")}</h2>
+          <h2 className="flex items-center gap-2 font-semibold"><ScanText className="size-4" aria-hidden />{t(proposal ? "ai.candidate" : "preview")}</h2>
           <span className="text-xs tabular-nums text-muted-foreground">{paper ? t(paper.label, paper) : t("paper", scene.page)}</span>
         </div>
-        <div className="studio-stage"><StudioCanvas scene={scene} selected={selected} changed={[]}
+        <div className="studio-stage"><StudioCanvas scene={scene} selected={selected} changed={proposal?.changedElementIds ?? []}
           readOnly={readOnly} scope={scope} onSelect={setSelected} onMove={(id, boxMm) => {
             const item = editor.scene.elements.find((part) => part.id === id);
             if (item) changeElement({ ...item, boxMm });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readDraft, saveDraft, type Draft, type Scene } from "@/api/certificate-studio";
+import { readDraft, saveDraft, type Draft, type Proposal, type Scene } from "@/api/certificate-studio";
 import { ApiRequestError } from "@/lib/api-client";
 
 type SaveStatus = "saved" | "dirty" | "saving" | "failed" | "conflict";
@@ -74,15 +74,20 @@ export function useDraftEditor(initial: Draft) {
     if (previous) queue(previous);
   }
 
-  // Keep the baseline stable during an explicit reload.
-  async function replaceFromServer() {
+  // Apply and explicit reload own the baseline until the server replies.
+  async function replaceFromServer(proposal?: Proposal) {
     if (exclusive.current || pending.current) return false;
+    if (proposal && (failure.current || latest.current !== saved.current.scene || saved.current.revision !== proposal.baseRevision)) return false;
     exclusive.current = true;
     setBusy(true);
     window.clearTimeout(timer.current);
     try {
-      const result = await readDraft(initial.draftId);
-      history.current = [];
+      if (proposal) setStatus("saving");
+      const result = proposal
+        ? await saveDraft(initial.draftId, proposal.baseRevision, proposal.scene, proposal.candidateId)
+        : await readDraft(initial.draftId);
+      if (proposal) history.current.push(saved.current.scene);
+      else history.current = [];
       saved.current = result;
       latest.current = result.scene;
       failure.current = null;
@@ -92,7 +97,7 @@ export function useDraftEditor(initial: Draft) {
       setStatus("saved");
       return true;
     } catch (cause) {
-      if (cause instanceof ApiRequestError && cause.status === 409) {
+      if (proposal || (cause instanceof ApiRequestError && cause.status === 409)) {
         report(cause);
       } else {
         // A failed reload leaves the conflict and local edits in force.
@@ -107,7 +112,7 @@ export function useDraftEditor(initial: Draft) {
 
   function retry() {
     if (status !== "failed") return;
-    // A lost save response might already have advanced the server revision.
+    // A lost Apply response might already have advanced the server revision.
     if (latest.current === saved.current.scene) {
       void replaceFromServer();
       return;
@@ -129,5 +134,5 @@ export function useDraftEditor(initial: Draft) {
     };
   }, [flush]);
 
-  return { scene, revision, status, error, busy, canUndo: history.current.length > 0, edit, undo, flush, retry, replaceFromServer };
+  return { scene, revision, status, error, busy, canUndo: history.current.length > 0, edit, undo, flush, retry, replaceFromServer, reportConflict: report };
 }

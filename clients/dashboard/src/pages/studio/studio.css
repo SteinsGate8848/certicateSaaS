@@ -12,16 +12,40 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  grid-template-areas: "preview" "controls";
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "chat preview" "chat controls";
+  grid-template-columns: clamp(15.5rem, 32%, 25rem) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
 }
 
-.studio-preview {
+.studio-chat, .studio-preview {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+.studio-chat {
+  grid-area: chat;
+  border-right: 1px solid var(--color-border);
+}
+
+.studio-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+}
+
+.studio-user-message {
+  width: fit-content;
+  max-width: 92%;
+  margin-left: auto;
+  border-radius: 1rem 1rem .25rem 1rem;
+  padding: .625rem .875rem;
+  white-space: pre-wrap;
+  background: var(--color-primary-soft);
+  color: var(--color-foreground);
 }
 
 .studio-preview { grid-area: preview; }
@@ -75,8 +99,13 @@
   .studio-panels {
     flex: none;
     overflow: clip;
-    grid-template-areas: "preview" "controls";
+    grid-template-areas: "preview" "controls" "chat";
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: clamp(14rem, 65cqw, 22rem) auto;
+    grid-template-rows: clamp(14rem, 65cqw, 22rem) auto auto;
+  }
+  .studio-chat {
+    height: clamp(23rem, 65dvh, 35rem);
+    border-right: 0;
+    border-top: 1px solid var(--color-border);
   }
 }

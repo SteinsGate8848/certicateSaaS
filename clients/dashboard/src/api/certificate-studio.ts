@@ -24,6 +24,14 @@ export type Scene = {
   elements: SceneElement[];
 };
 export type Draft = { draftId: string; revision: number; scene: Scene; fromTemplateVersionId: string | null };
+export type Proposal = { outcome?: "proposal"; candidateId: string; baseRevision: number; changedElementIds: string[]; scene: Scene };
+export type RevisionRequest = { mode: "revise"; baseRevision: number; prompt: string; targetElementIds: string[]; referenceFileIds: string[] };
+export type JobRef = { jobId: string; kind: "aiEdit"; status: "queued" | "running" | "succeeded" | "partiallySucceeded" | "failed"; pollAfterMs: number };
+export type EditJob = JobRef & {
+  progress?: { total: number; completed: number } | null;
+  result?: Proposal | { outcome: "needsClarification"; question: string; elementIds: string[] } | null;
+  error?: { code: string; message: string; retryable: boolean } | null;
+};
 const base = "/api/v1/certificates";
 const draftPath = (id: string) => base + "/drafts/" + encodeURIComponent(id);
 
@@ -33,6 +41,14 @@ export function createDraft(key: string) {
 export function readDraft(id: string) {
   return apiFetch<Draft>(draftPath(id));
 }
-export function saveDraft(id: string, expectedRevision: number, scene: Scene) {
-  return apiFetch<Draft>(draftPath(id), { method: "PUT", body: JSON.stringify({ expectedRevision, scene }) });
+export function saveDraft(id: string, expectedRevision: number, scene: Scene, candidateId?: string) {
+  return apiFetch<Draft>(draftPath(id), { method: "PUT", body: JSON.stringify({ expectedRevision, scene, candidateId }) });
+}
+export function reviseDraft(id: string, request: RevisionRequest, key: string) {
+  return apiFetch<JobRef>(draftPath(id) + "/ai-edits", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(request),
+  });
+}
+export function readEditJob(id: string, signal?: AbortSignal) {
+  return apiFetch<EditJob>(base + "/jobs/" + encodeURIComponent(id), { signal });
 }

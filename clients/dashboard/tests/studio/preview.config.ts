@@ -6,7 +6,9 @@ import { defineConfig, type Connect } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fakeJwt, TEST_USER } from "../helpers/auth-seed.ts";
-import type { Draft } from "../../src/api/certificate-studio.ts";
+import type { Draft, EditJob, JobRef, Proposal, RevisionRequest } from "../../src/api/certificate-studio.ts";
+import { sampleScene } from "../../src/pages/studio/sample.ts";
+
 async function bytes(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -17,12 +19,23 @@ async function bytes(req: IncomingMessage) {
 function contract(): Connect.NextHandleFunction {
   const drafts = new Map<string, Draft>();
   const files = new Map<string, Buffer | null>();
+  const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; draftId: string }>();
+  const intents = new Map<string, { body: string; ref: JobRef }>();
   const created = new Map<string, Draft>();
   const assetLinks = new Map<string, { id: string; expires: number }>();
   function blank(): Draft {
     return { draftId: randomUUID(), revision: 1, fromTemplateVersionId: null,
       scene: { schemaVersion: 1, page: { widthMm: 297, heightMm: 210, backgroundColor: "#ffffff" }, fields: [], elements: [] } };
   }
+  const two = blank();
+  const sample = sampleScene(two, randomUUID());
+  const title = sample.elements[0];
+  if (title.kind === "text") two.scene = { ...sample, elements: [
+    title, { ...title, id: "subtitle", text: "Design workshop", boxMm: [25, 70, 247, 20] },
+    { ...sample.elements[1], locked: true },
+  ] };
+  drafts.set(two.draftId, two);
+
   return async (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const route = url.pathname;
@@ -32,7 +45,7 @@ function contract(): Connect.NextHandleFunction {
     };
     if (route === "/studio-preview") {
       const token = fakeJwt({ sub: TEST_USER.sub, name: "Studio preview", tenant: TEST_USER.tenant, exp: Math.floor(Date.now() / 1000) + 86400 });
-      const destination = "/studio";
+      const destination = url.searchParams.has("two") ? "/studio/" + two.draftId : "/studio";
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(`<script>localStorage.setItem("fsh.dashboard.accessToken",${JSON.stringify(token)});localStorage.setItem("fsh.dashboard.tenant","acme");location.replace(${JSON.stringify(destination)});</script>`);
       return;
@@ -80,7 +93,7 @@ function contract(): Connect.NextHandleFunction {
       if (!drafts.has(draft.draftId)) drafts.set(draft.draftId, draft);
       return json(draft, 201);
     }
-    const match = /^\/api\/v1\/certificates\/drafts\/([^/]+)$/.exec(route);
+    const match = /^\/api\/v1\/certificates\/drafts\/([^/]+)(\/ai-edits)?$/.exec(route);
     if (match) {
       const draft = drafts.get(match[1]);
       if (!draft) return json({}, 404);
@@ -88,12 +101,40 @@ function contract(): Connect.NextHandleFunction {
       const raw = (await bytes(req)).toString();
       const input = JSON.parse(raw);
       const conflict = () => json({ code: "REVISION_CONFLICT", currentRevision: draft.revision, detail: "The draft revision has changed." }, 409);
-      if (req.method === "PUT") {
+      if (!match[2] && req.method === "PUT") {
         if (input.expectedRevision !== draft.revision) return conflict();
+        if (input.candidateId) {
+          const proposal = [...jobs.values()].find((item) => item.draftId === draft.draftId && item.result && "candidateId" in item.result && item.result.candidateId === input.candidateId)?.result as Proposal | undefined;
+          if (proposal?.baseRevision !== draft.revision || JSON.stringify(proposal.scene) !== JSON.stringify(input.scene)) return json({}, 422);
+        }
         const next = { ...draft, revision: draft.revision + 1, scene: input.scene };
         drafts.set(draft.draftId, next);
         return json(next);
       }
+      if (req.method !== "POST" || !key) return json({}, 400);
+      const previous = intents.get(key);
+      if (previous) return previous.body === raw ? json(previous.ref, 202) : conflict();
+      const request: RevisionRequest = input;
+      if (request.baseRevision !== draft.revision) return conflict();
+      const scene = structuredClone(draft.scene);
+      const headings = scene.elements.filter((item) => item.kind === "text" && !item.locked);
+      const target = request.targetElementIds.length ? headings.find((item) => item.id === request.targetElementIds[0]) : headings.length === 1 ? headings[0] : undefined;
+      let result: EditJob["result"];
+      if (!target || target.kind !== "text") {
+        result = { outcome: "needsClarification", question: "Which heading would you like to change?", elementIds: headings.map((item) => item.id) };
+      } else {
+        target.style.color = "#B8860B";
+        result = { candidateId: randomUUID(), baseRevision: draft.revision, changedElementIds: [target.id], scene };
+      }
+      const ref: JobRef = { jobId: randomUUID(), kind: "aiEdit", status: "queued", pollAfterMs: 400 };
+      jobs.set(ref.jobId, { ref, poll: 0, result, draftId: draft.draftId });
+      intents.set(key, { body: raw, ref });
+      return json(ref, 202);
+    }
+    const job = jobs.get(route.replace("/api/v1/certificates/jobs/", ""));
+    if (job) {
+      const done = ++job.poll >= 2;
+      return json({ ...job.ref, status: done ? "succeeded" : "running", pollAfterMs: done ? 0 : 400, progress: { total: 1, completed: done ? 1 : 0 }, result: done ? job.result : null, error: null });
     }
     return json({}, 404);
   };
