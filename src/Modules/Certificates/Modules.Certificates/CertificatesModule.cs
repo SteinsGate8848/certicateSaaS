@@ -71,6 +71,14 @@ public sealed class CertificatesModule : IModule
         group.MapPut("/drafts/{id:guid}", (Guid id, SaveDraftRequest body, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new SaveDraftCommand(id, body), ct)).WithName("SaveCertificateDraft").RequirePermission(CertificatePermissions.Design);
 
+        // D4 accepts a revise request and an idempotency header. The 202 response points to its polling URL.
+        group.MapPost("/drafts/{id:guid}/ai-edits", async (Guid id, ReviseRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            string key = http.Request.Headers["Idempotency-Key"].ToString();
+            JobRef job = await mediator.Send(new RequestEditCommand(id, key, body), ct).ConfigureAwait(false);
+            return TypedResults.Accepted($"/api/v1/certificates/jobs/{job.JobId}", job);
+        }).WithName("RequestCertificateEdit").RequirePermission(CertificatePermissions.Design);
+
         // J1 returns the job snapshot. Applying a successful proposal requires a separate D3 request.
         group.MapGet("/jobs/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new GetJobQuery(id), ct)).WithName("GetCertificateJob").RequirePermission(CertificatePermissions.View);

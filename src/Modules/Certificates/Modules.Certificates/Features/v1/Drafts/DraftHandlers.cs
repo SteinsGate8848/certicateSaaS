@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentValidation;
 using FSH.Modules.Certificates.Contracts;
 using FSH.Modules.Certificates.Data;
@@ -58,7 +59,7 @@ public sealed class SaveDraftCommandValidator : AbstractValidator<SaveDraftComma
 public sealed class SaveDraftHandler(CertificatesDbContext db, DraftAssetAccess assets) : ICommandHandler<SaveDraftCommand, DraftDto>
 {
     /// <summary>Validates and saves a complete replacement scene against the caller's expected revision.</summary>
-    /// <param name="command">Target draft, expected revision, complete scene and optional candidate ID.</param>
+    /// <param name="command">Target draft, expected revision, complete scene and optional candidate ID. A candidate must match its stored scene.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>The persisted draft with its revision advanced once.</returns>
     /// <exception cref="StudioException">The draft is unavailable (404), another writer advanced its revision (409), or scene, candidate or asset checks failed (422).</exception>
@@ -73,9 +74,17 @@ public sealed class SaveDraftHandler(CertificatesDbContext db, DraftAssetAccess 
             throw StudioException.Conflict(draft.Revision);
         }
 
+        // Compare the submitted candidate with the exact document approved by the worker.
         if (edit.CandidateId.HasValue)
         {
-            throw new StudioException(422, "INVALID_CANDIDATE", "candidateId");
+            string? result = await db.EditJobs.Where(x => x.CandidateId == edit.CandidateId && x.DraftId == draft.Id
+                && x.BaseRevision == draft.Revision && x.Status == "succeeded").Select(x => x.ResultJson)
+                .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            if (result is null || edit.Scene.ValueKind != JsonValueKind.Object ||
+                !JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(result).GetProperty("scene"), edit.Scene))
+            {
+                throw new StudioException(422, "INVALID_CANDIDATE", "candidateId");
+            }
         }
 
         SceneRules.Validate(edit.Scene);

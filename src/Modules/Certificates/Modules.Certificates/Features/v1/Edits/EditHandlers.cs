@@ -34,14 +34,14 @@ public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser cu
     /// <param name="command">Target draft, idempotency key and validated edit request. Identical replays reuse their reservation.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>A polling reference for the original or newly accepted job. The draft is updated only when a candidate is saved.</returns>
-    /// <exception cref="StudioException">The draft is unavailable, the key or revision conflicts, the selection is invalid or the provider is unconfigured.</exception>
+    /// <exception cref="StudioException">The draft is unavailable, the key or revision conflicts, the selection is invalid, the quota is exhausted or the provider is unconfigured.</exception>
     public async ValueTask<JobRef> Handle(RequestEditCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
         string tenant = currentUser.GetTenant() ?? throw new StudioException(404, "DRAFT_NOT_FOUND");
         string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { command.DraftId, command.Edit })));
 
-        // The tenant lock serializes key reservations across API replicas.
+        // The tenant lock serializes both key reservation and counting the last free slot across API replicas.
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({tenant}, 73191))", cancellationToken).ConfigureAwait(false);
         var replay = await db.EditJobs.AsNoTracking().SingleOrDefaultAsync(x => x.IdempotencyKey == command.IdempotencyKey, cancellationToken).ConfigureAwait(false);
@@ -67,6 +67,14 @@ public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser cu
         {
             throw new StudioException(503, "AI_NOT_CONFIGURED");
         }
+        DateTime now = DateTime.UtcNow;
+        var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        int limit = config.GetValue<int>("CertificateAI:Text:MonthlyFreeEdits");
+        if (await db.EditJobs.CountAsync(x => x.CreatedUtc >= month, cancellationToken).ConfigureAwait(false) >= limit)
+        {
+            throw new StudioException(429, "AI_QUOTA_EXCEEDED");
+        }
+
         var job = new CertificateEditJob
         {
             DraftId = draft.Id, BaseRevision = draft.Revision, BaseScene = draft.Scene,
