@@ -287,6 +287,122 @@ test("hides the studio and skips draft requests without design permission", asyn
   expect(calls).toEqual([]);
 });
 
+
+const png = { name: "reference.png", mimeType: "image/png",
+  buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYXsAAAAASUVORK5CYII=", "base64") };
+
+test("creation reuses the POST key after a lost response, reload and double click", async ({ page }) => {
+  await page.goto(origin + "/studio-preview");
+  await page.getByLabel("Paper format").selectOption("letter-portrait");
+  const requests: string[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/certificates/drafts")) requests.push(req.headers()["idempotency-key"]); });
+  let createdId = "";
+  await page.route("**/certificates/drafts", async (route) => {
+    createdId = (await (await route.fetch()).json()).draftId;
+    await route.abort("failed");
+  }, { times: 1 });
+  const create = page.getByRole("button", { name: "Create draft" });
+  await create.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await page.reload();
+  await create.click();
+  await expect(page.getByText("Saved · Revision 2")).toBeVisible();
+  const draft = await savedDraft(page);
+  expect(draft.draftId).toBe(createdId);
+  expect(draft.scene.page.widthMm).toBe(215.9);
+  expect(requests).toEqual([requests[0], requests[0]]);
+});
+
+test("generation submits finalized selected references, recovers a partial layout and replaces private assets", async ({ page }) => {
+  await createSample(page);
+  await page.getByLabel("Design action").selectOption("generate");
+  const refs: string[][] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/ai-edits")) refs.push(req.postDataJSON().referenceFileIds); });
+  const generate = page.getByRole("button", { name: "Generate template", exact: true });
+  const composer = page.getByRole("textbox", { name: "AI revision" });
+  await composer.fill("Gold workshop certificate with plain fallback.");
+  await page.getByLabel("Paper format").selectOption("letter-landscape");
+  await expect(page.getByText("Saved · Revision 3")).toBeVisible();
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/finalize", async (route) => { await gate; await route.continue(); }, { times: 1 });
+  await page.getByLabel("Reference image").setInputFiles(png);
+  await expect(generate).toBeDisabled();
+  finish();
+  await expect(page.getByLabel("reference.png")).toBeChecked();
+  await generate.click();
+  await page.getByRole("button", { name: "Keep layout and retry background" }).click();
+  await expect(page.getByText("Saved · Revision 4")).toBeVisible();
+  const layout = (await savedDraft(page)).scene;
+  expect(layout.page.widthMm).toBe(279.4);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByText("Saved · Revision 5")).toBeVisible();
+  const decorated = (await savedDraft(page)).scene;
+  expect(decorated.elements.filter((item) => item.id !== "background")).toEqual(layout.elements);
+  expect(decorated.fields).toEqual(layout.fields);
+  expect(decorated.elements[0]).toMatchObject({ role: "background", locked: true });
+  expect(refs[0]).toHaveLength(1);
+  expect(refs[1]).toEqual(refs[0]);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await composer.fill("Design a new certificate without references.");
+  await generate.click();
+  await page.getByRole("button", { name: "Preview candidate" }).click();
+  await page.getByRole("button", { name: "Discard" }).click();
+  expect(refs[2]).toEqual([]);
+  await layer(page, "signature").click();
+  await page.getByLabel("Replace signature").setInputFiles(png);
+  await expect(page.getByText("Saved · Revision 6")).toBeVisible();
+  const signature = (await savedDraft(page)).scene.elements.find((item) => item.id === "signature");
+  expect(signature).not.toEqual(layout.elements.find((item) => item.id === "signature"));
+  await layer(page, "signature").press("Escape");
+  await page.getByLabel("Add logo").setInputFiles(png);
+  await expect(page.getByText("Saved · Revision 7")).toBeVisible();
+  await page.getByLabel("Replace logo").setInputFiles(png);
+  await expect(page.getByText("Saved · Revision 8")).toBeVisible();
+  const beforeRetry = await savedDraft(page);
+  await page.getByRole("button", { name: "Unlock and regenerate background" }).click();
+  await expect(page.getByText("Saved · Revision 9")).toBeVisible();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByText("Saved · Revision 10")).toBeVisible();
+  const afterRetry = await savedDraft(page);
+  expect(afterRetry.scene.elements.filter((item) => item.id !== "background")).toEqual(beforeRetry.scene.elements.filter((item) => item.id !== "background"));
+  expect(afterRetry.scene.elements[0]).toMatchObject({ role: "background", locked: true });
+});
+
+test("reconciles acknowledged file and draft writes after the connection drops", async ({ page }) => {
+  await createSample(page);
+  let reservations = 0;
+  let saves = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/upload-url")) reservations++;
+    if (req.method() === "PUT" && req.url().includes("/certificates/drafts/")) saves++;
+  });
+  await layer(page, "signature").click();
+  await page.route("**/finalize", async (route) => {
+    expect((await route.fetch()).ok()).toBeTruthy();
+    await route.abort("failed");
+  }, { times: 1 });
+  const file = page.getByLabel("Replace signature");
+  await file.setInputFiles(png);
+  await expect(page.getByRole("region", { name: "Properties" }).getByRole("alert")).toBeVisible();
+  await page.route("**/certificates/drafts/*", async (route) => {
+    expect((await route.fetch()).ok()).toBeTruthy();
+    await route.abort("failed");
+  }, { times: 1 });
+  await file.setInputFiles(png);
+  await expect(page.getByText("Save failed · Revision 2")).toBeVisible();
+  const retry = page.getByRole("alert").getByRole("button", { name: "Retry", exact: true });
+  await page.context().setOffline(true);
+  const interrupted = page.waitForEvent("requestfailed", (request) => request.method() === "GET" && request.url().includes("/certificates/drafts/"));
+  await retry.click();
+  await interrupted;
+  await page.context().setOffline(false);
+  await retry.click();
+  await expect(page.getByText("Saved · Revision 3")).toBeVisible();
+  expect(reservations).toBe(1);
+  expect(saves).toBe(1);
+});
+
 test("recovers the saved candidate when the Apply response is lost", async ({ page }) => {
   await createSample(page);
   await layer(page, "title").click();

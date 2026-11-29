@@ -24,8 +24,8 @@ export type Scene = {
   elements: SceneElement[];
 };
 export type Draft = { draftId: string; revision: number; scene: Scene; fromTemplateVersionId: string | null };
-export type Proposal = { outcome?: "proposal"; candidateId: string; baseRevision: number; changedElementIds: string[]; scene: Scene };
-export type RevisionRequest = { mode: "revise"; baseRevision: number; prompt: string; targetElementIds: string[]; referenceFileIds: string[] };
+export type Proposal = { outcome?: "proposal"; warning?: string | null; candidateId: string; baseRevision: number; changedElementIds: string[]; scene: Scene };
+export type RevisionRequest = { mode: "generate" | "revise"; backgroundOnly?: boolean; baseRevision: number; prompt: string; targetElementIds: string[]; referenceFileIds: string[] };
 export type JobRef = { jobId: string; kind: "aiEdit"; status: "queued" | "running" | "succeeded" | "partiallySucceeded" | "failed"; pollAfterMs: number };
 export type EditJob = JobRef & {
   progress?: { total: number; completed: number } | null;

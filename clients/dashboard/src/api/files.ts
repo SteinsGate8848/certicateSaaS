@@ -60,9 +60,10 @@ export type RequestUploadUrlInput = {
   category: string;
 };
 
-export function requestUploadUrl(input: RequestUploadUrlInput): Promise<PresignedUploadResponse> {
+export function requestUploadUrl(input: RequestUploadUrlInput, idempotencyKey?: string): Promise<PresignedUploadResponse> {
   return apiFetch<PresignedUploadResponse>("/api/v1/files/upload-url", {
     method: "POST",
+    headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
     body: JSON.stringify(input),
   });
 }

@@ -19,7 +19,10 @@ async function bytes(req: IncomingMessage) {
 function contract(): Connect.NextHandleFunction {
   const drafts = new Map<string, Draft>();
   const files = new Map<string, Buffer | null>();
-  const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; draftId: string }>();
+  const uploadIntents = new Map<string, string>();
+  const mimeTypes = new Map<string, string>();
+  const fileOwners = new Map<string, { draftId: string; category: string; available: boolean }>();
+  const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; partial: boolean; draftId: string }>();
   const intents = new Map<string, { body: string; ref: JobRef }>();
   const created = new Map<string, Draft>();
   const assetLinks = new Map<string, { id: string; expires: number }>();
@@ -35,6 +38,17 @@ function contract(): Connect.NextHandleFunction {
     { ...sample.elements[1], locked: true },
   ] };
   drafts.set(two.draftId, two);
+
+  function decorate(draft: Draft, scene: Draft["scene"]) {
+    const id = randomUUID();
+    const { widthMm, heightMm } = scene.page;
+    const frame = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${widthMm} ${heightMm}"><rect width="100%" height="100%" fill="#fffaf0"/><rect x="7" y="7" width="${widthMm - 14}" height="${heightMm - 14}" fill="none" stroke="#ad874e" stroke-width="1.5"/><rect x="10" y="10" width="${widthMm - 20}" height="${heightMm - 20}" fill="none" stroke="#ad874e" stroke-width=".4"/></svg>`;
+    mimeTypes.set(id, "image/svg+xml");
+    files.set(id, Buffer.from(frame));
+    fileOwners.set(id, { draftId: draft.draftId, category: "certificate-background", available: true });
+    scene.elements = scene.elements.filter((item) => item.kind !== "image" || item.role !== "background");
+    scene.elements.unshift({ id: "background", kind: "image", role: "background", fit: "cover", locked: true, fileAssetId: id, boxMm: [0, 0, widthMm, heightMm] });
+  }
 
   return async (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -53,7 +67,7 @@ function contract(): Connect.NextHandleFunction {
     if (route === "/config.json") return json({ apiBase: "", defaultTenant: "acme", demoMode: false });
     if (route.startsWith("/signature-put/")) {
       const id = route.split("/").pop()!;
-      if (req.method !== "PUT" || !files.has(id) || req.headers["content-type"] !== "image/png" || req.headers.authorization) return json({}, 403);
+      if (req.method !== "PUT" || !files.has(id) || req.headers["content-type"] !== mimeTypes.get(id) || req.headers.authorization) return json({}, 403);
       files.set(id, await bytes(req));
       return json({});
     }
@@ -61,7 +75,7 @@ function contract(): Connect.NextHandleFunction {
       const link = assetLinks.get(route);
       const image = link && files.get(link.id);
       if (!link || !image || link.expires <= Date.now()) return json({}, 403);
-      res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": mimeTypes.get(link.id)!, "Cache-Control": "no-store" });
       return res.end(image);
     }
     if (!route.startsWith("/api/")) return next();
@@ -71,15 +85,24 @@ function contract(): Connect.NextHandleFunction {
     if (route.endsWith("/tenants/me/status")) return json({ id: "acme", isActive: true, expiryState: "Active" });
     if (route === "/api/v1/files/upload-url") {
       const input = JSON.parse((await bytes(req)).toString());
-      if (!drafts.has(input.ownerId) || input.ownerType !== "CertificateDraft" || input.visibility !== "Private" || input.category !== "certificate-signature") return json({}, 422);
-      const fileAssetId = randomUUID();
-      files.set(fileAssetId, null);
-      return json({ fileAssetId, uploadUrl: "/signature-put/" + fileAssetId, requiredHeaders: { "Content-Type": "image/png" }, expiresAt: new Date(Date.now() + 60000) });
+      if (!drafts.has(input.ownerId) || input.ownerType !== "CertificateDraft" || input.visibility !== "Private" || !["certificate-reference", "certificate-logo", "certificate-signature"].includes(input.category) || !["image/jpeg", "image/png"].includes(input.contentType)) return json({}, 422);
+      const uploadKey = String(req.headers["idempotency-key"] ?? randomUUID());
+      const fileAssetId = uploadIntents.get(uploadKey) ?? randomUUID();
+      uploadIntents.set(uploadKey, fileAssetId);
+      if (!files.has(fileAssetId)) files.set(fileAssetId, null);
+      mimeTypes.set(fileAssetId, input.contentType);
+      fileOwners.set(fileAssetId, { draftId: input.ownerId, category: input.category, available: false });
+      return json({ fileAssetId, uploadUrl: "/signature-put/" + fileAssetId, requiredHeaders: { "Content-Type": input.contentType }, expiresAt: new Date(Date.now() + 60000) });
     }
+    const metadata = fileOwners.get(route.replace("/api/v1/files/", ""));
+    if (metadata) return json({ id: route.split("/").pop(), status: metadata.available ? "Available" : "PendingUpload", scanStatus: metadata.available ? 1 : 0 });
     const file = /^\/api\/v1\/files\/([^/]+)\/(url|finalize)$/.exec(route);
     if (file) {
       if (!files.get(file[1])?.length) return json({}, 404);
-      if (file[2] === "finalize") return json({ id: file[1], status: "Available", visibility: "Private", scanStatus: 1 });
+      if (file[2] === "finalize") {
+        fileOwners.get(file[1])!.available = true;
+        return json({ id: file[1], status: "Available", visibility: "Private", scanStatus: 1 });
+      }
       if (url.searchParams.get("inline") !== "true") return json({}, 400);
       const expires = Date.now() + 60000;
       const path = "/signature-read/" + randomUUID();
@@ -120,21 +143,41 @@ function contract(): Connect.NextHandleFunction {
       const headings = scene.elements.filter((item) => item.kind === "text" && !item.locked);
       const target = request.targetElementIds.length ? headings.find((item) => item.id === request.targetElementIds[0]) : headings.length === 1 ? headings[0] : undefined;
       let result: EditJob["result"];
-      if (!target || target.kind !== "text") {
+      if (request.referenceFileIds.some((id) => {
+        const file = fileOwners.get(id);
+        return !file?.available || file.draftId !== draft.draftId || file.category !== "certificate-reference";
+      })) return json({}, 422);
+      const backgroundOnly = request.mode === "revise" && request.backgroundOnly === true;
+      if (backgroundOnly && scene.elements.some((item) => item.kind === "image" && item.role === "background" && item.locked)) return json({ detail: "Unlock the background first." }, 422);
+      const partial = request.mode === "generate" && /plain fallback/i.test(request.prompt);
+      if (backgroundOnly || request.mode === "generate") {
+        if (request.mode === "generate") {
+          const title = scene.elements.find((item) => item.kind === "text");
+          if (title?.kind === "text") { title.text = "Certificate of Achievement"; title.style.color = "#75562e"; }
+        }
+        if (partial) {
+          scene.page.backgroundColor = "#fffaf0";
+          scene.elements = scene.elements.filter((item) => item.kind !== "image" || item.role !== "background");
+        } else {
+          decorate(draft, scene);
+        }
+        result = { candidateId: randomUUID(), baseRevision: draft.revision,
+          changedElementIds: backgroundOnly ? ["background"] : scene.elements.map((item) => item.id), scene };
+      } else if (!target || target.kind !== "text") {
         result = { outcome: "needsClarification", question: "Which heading would you like to change?", elementIds: headings.map((item) => item.id) };
       } else {
         target.style.color = "#B8860B";
         result = { candidateId: randomUUID(), baseRevision: draft.revision, changedElementIds: [target.id], scene };
       }
       const ref: JobRef = { jobId: randomUUID(), kind: "aiEdit", status: "queued", pollAfterMs: 400 };
-      jobs.set(ref.jobId, { ref, poll: 0, result, draftId: draft.draftId });
+      jobs.set(ref.jobId, { ref, poll: 0, result, partial, draftId: draft.draftId });
       intents.set(key, { body: raw, ref });
       return json(ref, 202);
     }
     const job = jobs.get(route.replace("/api/v1/certificates/jobs/", ""));
     if (job) {
       const done = ++job.poll >= 2;
-      return json({ ...job.ref, status: done ? "succeeded" : "running", pollAfterMs: done ? 0 : 400, progress: { total: 1, completed: done ? 1 : 0 }, result: done ? job.result : null, error: null });
+      return json({ ...job.ref, status: done ? (job.partial ? "partiallySucceeded" : "succeeded") : "running", pollAfterMs: done ? 0 : 400, progress: { total: 1, completed: done ? 1 : 0 }, result: done ? job.result : null, error: done && job.partial ? { code: "BACKGROUND_UNAVAILABLE", message: "Background generation timed out.", retryable: true } : null });
     }
     return json({}, 404);
   };

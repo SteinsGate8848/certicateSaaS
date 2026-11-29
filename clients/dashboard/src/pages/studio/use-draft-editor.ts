@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { readDraft, saveDraft, type Draft, type Proposal, type Scene } from "@/api/certificate-studio";
 import { ApiRequestError } from "@/lib/api-client";
 
@@ -9,6 +10,7 @@ export function useDraftEditor(initial: Draft) {
   const latest = useRef(initial.scene);
   const history = useRef<Scene[]>([]);
   const timer = useRef<number | undefined>(undefined);
+  const unconfirmed = useRef<Scene | null>(null);
   const pending = useRef<Promise<void> | null>(null);
   const failure = useRef<unknown>(null);
   const [scene, setScene] = useState(initial.scene);
@@ -36,7 +38,9 @@ export function useDraftEditor(initial: Draft) {
       while (latest.current !== saved.current.scene) {
         const snapshot = latest.current;
         setStatus("saving");
+        unconfirmed.current = snapshot;
         const result = await saveDraft(initial.draftId, saved.current.revision, snapshot);
+        unconfirmed.current = null;
         saved.current = result;
         setRevision(result.revision);
         if (latest.current === snapshot) {
@@ -62,8 +66,10 @@ export function useDraftEditor(initial: Draft) {
     timer.current = window.setTimeout(() => { void flush().catch(() => {}); }, 450);
   }
 
-  function edit(next: Scene) {
-    if (exclusive.current || next === latest.current) return;
+  function edit(update: Scene | ((current: Scene) => Scene)) {
+    if (exclusive.current) return;
+    const next = typeof update === "function" ? update(latest.current) : update;
+    if (next === latest.current) return;
     history.current.push(latest.current);
     queue(next);
   }
@@ -90,6 +96,7 @@ export function useDraftEditor(initial: Draft) {
       else history.current = [];
       saved.current = result;
       latest.current = result.scene;
+      unconfirmed.current = null;
       failure.current = null;
       setScene(result.scene);
       setRevision(result.revision);
@@ -110,16 +117,38 @@ export function useDraftEditor(initial: Draft) {
     }
   }
 
-  function retry() {
-    if (status !== "failed") return;
+  async function retry() {
+    if (status !== "failed" || exclusive.current || pending.current) return;
     // A lost Apply response might already have advanced the server revision.
     if (latest.current === saved.current.scene) {
       void replaceFromServer();
       return;
     }
-    failure.current = null;
-    setError("");
-    void flush().catch(() => {});
+    exclusive.current = true;
+    setBusy(true);
+    try {
+      // Reconcile an unanswered PUT before resending. Keep edits made after that snapshot.
+      const snapshot = unconfirmed.current;
+      if (snapshot) {
+        const server = await readDraft(initial.draftId);
+        if (server.revision === saved.current.revision + 1 && replaceEqualDeep(snapshot, server.scene) === snapshot) {
+          saved.current = server;
+          setRevision(server.revision);
+          if (latest.current === snapshot) {
+            latest.current = server.scene;
+            setScene(server.scene);
+          }
+        }
+      }
+      failure.current = null;
+      setError("");
+      await flush();
+    } catch (cause) {
+      report(cause);
+    } finally {
+      exclusive.current = false;
+      setBusy(false);
+    }
   }
 
   useEffect(() => {

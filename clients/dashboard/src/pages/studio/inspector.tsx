@@ -9,7 +9,8 @@ export function Inspector({ element, page, readOnly, onChange }: {
   if (!element) return <p className="text-sm text-muted-foreground">{t("select")}</p>;
   const [x, y, width, height] = element.boxMm;
   const maxWidth = element.kind === "image" ? Math.min(page.widthMm - x, (page.heightMm - y) * width / height) : page.widthMm - x;
-  return <fieldset disabled={element.locked || readOnly} className="grid gap-3 text-sm">
+  const canEdit = !element.locked && !readOnly;
+  return <fieldset disabled={!canEdit} className="grid gap-3 text-sm">
     <legend className="mb-3 font-semibold">{element.id}{element.locked ? " · " + t("locked") : ""}</legend>
     {element.kind === "text" && <label>{t("text")}<Input value={element.text} onChange={(e) => onChange({ ...element, text: e.target.value })}/></label>}
     {element.kind === "field" && <p>{t("field", { key: element.fieldKey })}</p>}

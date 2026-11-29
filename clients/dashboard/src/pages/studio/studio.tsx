@@ -6,8 +6,10 @@ import { ChevronRight, FilePlus2, Image as ImageIcon, Layers, ScanText, SlidersH
 import { useAuth } from "@/auth/use-auth";
 import { createDraft, designPermission, readDraft, saveDraft, type Draft, type Proposal, type SceneElement } from "@/api/certificate-studio";
 import { Button } from "@/components/ui/button";
-import { useFileUpload } from "@/hooks/use-file-upload";
+import { useDraftAssetUpload } from "./use-draft-asset-upload";
+import { useStudioSubmit } from "./use-studio-submit";
 import { StudioCanvas } from "./canvas";
+import { AssetUpload } from "./asset-upload";
 import { Inspector } from "./inspector";
 import { RevisionPanel } from "./revision-panel";
 import { demoSignature, paperPresets, sampleScene } from "./sample";
@@ -31,11 +33,8 @@ function StudioHome({ scope }: { scope: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const unavailableId = location.state?.unavailableDraftId;
-  const [presetId, setPresetId] = useState<string>(paperPresets[0].id);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const key = useRef<string | null>(null);
-  const creating = useRef(false);
+  const [presetId, setPresetId] = useState<string>(() => sessionStorage.getItem(scope + ".newPreset") ?? paperPresets[0].id);
+  const { pending: busy, error, submit } = useStudioSubmit(scope + ".create");
   const lastDraft = localStorage.getItem(scope + ".last");
   useEffect(() => {
     if (unavailableId && localStorage.getItem(scope + ".last") === unavailableId) {
@@ -44,21 +43,13 @@ function StudioHome({ scope }: { scope: string }) {
   }, [scope, unavailableId]);
   /** Creates a blank draft, remembers the chosen format for this tab and opens its initialization route. */
   async function openNew() {
-    if (creating.current) return;
-    creating.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      key.current ??= crypto.randomUUID();
-      const draft = await createDraft(key.current);
+    sessionStorage.setItem(scope + ".newPreset", presetId);
+    await submit({}, async (_input, key) => {
+      const draft = await createDraft(key);
       sessionStorage.setItem(scope + draft.draftId + ".sample", `${draft.revision}:${presetId}`);
+      sessionStorage.removeItem(scope + ".newPreset");
       await navigate("/studio/" + encodeURIComponent(draft.draftId));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("load.error"));
-    } finally {
-      creating.current = false;
-      setBusy(false);
-    }
+    });
   }
   return <main className="space-y-5">
     <h1 className="text-3xl font-semibold">{t("title")}</h1>
@@ -100,8 +91,7 @@ function InitializeDraft({ initial, scope }: { initial: Draft; scope: string }) 
   const [attempt, setAttempt] = useState(0);
   const [initializing, setInitializing] = useState(() => !!sessionStorage.getItem(scope + ".sample"));
   const running = useRef(false);
-  const uploadOptions = { ownerType: "CertificateDraft", ownerId: initial.draftId, category: "certificate-signature" };
-  const { upload } = useFileUpload(uploadOptions);
+  const { upload } = useDraftAssetUpload(scope, initial.draftId, "signature");
   const uploadRef = useRef(upload);
   useEffect(() => { uploadRef.current = upload; }, [upload]);
 
@@ -150,8 +140,41 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
   const preview = useCallback((next: Proposal | null) => setProposal(next), []);
   const scene = proposal?.scene ?? editor.scene;
   const element = scene.elements.find((item) => item.id === selected);
-  const readOnly = !!proposal || editor.busy;
+  const [assetBusy, setAssetBusy] = useState(false);
+  const readOnly = !!proposal || editor.busy || assetBusy;
+  const replaceableImage = element?.kind === "image" && element.role !== "background" && !element.locked ? element : undefined;
+  const missingImages = (["logo", "signature"] as const).filter((role) =>
+    !scene.elements.some((entry) => entry.kind === "image" && entry.role === role));
   const blocked = editor.status === "conflict" || editor.status === "failed";
+  const canUndo = editor.canUndo && !readOnly;
+  const canRequestEdit = !editor.busy && !assetBusy && !blocked;
+  async function prepareBackground() {
+    await editor.flush();
+    // The server requires unlocking in a separate saved revision before changing a decoration.
+    editor.edit((current) => {
+      const background = current.elements.find((item) => item.kind === "image" && item.role === "background");
+      if (!background?.locked) return current;
+      return { ...current, elements: current.elements.map((item) => item.id === background.id ? { ...item, locked: false } : item) };
+    });
+    return editor.flush();
+  }
+  function changePaper(presetId: string) {
+    const preset = paperPresets.find((item) => item.id === presetId);
+    if (!preset || readOnly || blocked || editor.scene.elements.some((item) => item.locked)) return;
+    editor.edit((current) => {
+      const scaleX = preset.widthMm / current.page.widthMm;
+      const scaleY = preset.heightMm / current.page.heightMm;
+      return { ...current, page: { ...current.page, widthMm: preset.widthMm, heightMm: preset.heightMm },
+        elements: current.elements.map((item) => {
+          const [x, y, w, h] = item.boxMm;
+          const fit = Math.min(scaleX, scaleY);
+          const width = w * (item.kind === "image" ? fit : scaleX);
+          const height = h * (item.kind === "image" ? fit : scaleY);
+          return { ...item, boxMm: [x * scaleX, y * scaleY, width, height] };
+        }),
+      };
+    });
+  }
   function changeElement(next: SceneElement) {
     if (readOnly || next.locked) return;
     editor.edit({ ...editor.scene, elements: editor.scene.elements.map((item) => item.id === next.id ? next : item) });
@@ -164,19 +187,20 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
         <h1 className="text-lg font-semibold">{t("draft")}</h1></div>
       <div className="flex items-center gap-3 text-sm">
         <span role="status" className="tabular-nums">{t(editor.status)} · {t("revision", { number: editor.revision })}</span>
-        <Button variant="outline" size="sm" disabled={!editor.canUndo || readOnly} onClick={editor.undo}><Undo2 />{t("undo")}</Button>
+        <Button variant="outline" size="sm" disabled={!canUndo} onClick={editor.undo}><Undo2 />{t("undo")}</Button>
       </div>
     </header>
     {blocked && <div role="alert" className="space-x-2 rounded-md border p-3 text-sm">
       {editor.status === "conflict" && <p>{t("conflict.detail")}</p>}
       {editor.error}
-      {editor.status === "failed" && <Button variant="outline" size="sm" onClick={editor.retry}>{t("retry")}</Button>}
+      {editor.status === "failed" && <Button variant="outline" size="sm" disabled={editor.busy} onClick={() => void editor.retry()}>{t("retry")}</Button>}
       <Button variant="outline" size="sm" disabled={editor.busy} onClick={async () => { if (await editor.replaceFromServer()) preview(null); }}>{t("reload")}</Button>
     </div>}
     {!blocked && editor.error && <p role="alert">{editor.error}</p>}
     <div className="studio-panels rounded-xl border bg-card shadow-sm">
       <RevisionPanel scope={scope} draftId={initial.draftId} selected={selected} revision={editor.revision}
-        saved={editor.status === "saved"} disabled={editor.busy || blocked} flush={editor.flush} apply={editor.replaceFromServer}
+        currentScene={editor.scene} prepareBackground={prepareBackground} onPaperChange={changePaper}
+        saved={editor.status === "saved"} disabled={!canRequestEdit} flush={editor.flush} apply={editor.replaceFromServer}
         preview={preview} showingCandidate={!!proposal} reportConflict={editor.reportConflict} />
       <section className="studio-preview" aria-label={t("preview")}>
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3 text-sm">
@@ -201,6 +225,20 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
         </div>
         <div className="studio-properties">
           <h2 className="studio-panel-heading"><SlidersHorizontal aria-hidden />{t("properties")}</h2>
+          {replaceableImage && <AssetUpload scope={scope} draftId={initial.draftId} assetRole={replaceableImage.role === "logo" ? "logo" : "signature"}
+            disabled={readOnly} onBusy={setAssetBusy} onAvailable={(fileAssetId) => editor.edit((current) => ({
+              ...current, elements: current.elements.map((item) => item.id === replaceableImage.id && item.kind === "image" && !item.locked
+                ? { ...item, fileAssetId } : item),
+            }))} />}
+          {!element && missingImages.map((role) => <AssetUpload key={role} scope={scope} draftId={initial.draftId} assetRole={role} adding
+            disabled={readOnly} onBusy={setAssetBusy} onAvailable={(fileAssetId) => {
+              const id = role + "-" + crypto.randomUUID();
+              editor.edit((current) => ({ ...current, elements: [...current.elements, {
+                id, kind: "image", role, locked: false, fit: "contain", fileAssetId,
+                boxMm: [current.page.widthMm * .1, current.page.heightMm * .1, current.page.widthMm * .15, current.page.heightMm * .08],
+              }] }));
+              setSelected(id);
+            }} />)}
           <Inspector element={element} page={scene.page} readOnly={readOnly} onChange={changeElement} />
         </div>
       </section>

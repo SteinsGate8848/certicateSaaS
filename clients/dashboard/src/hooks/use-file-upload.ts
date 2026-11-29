@@ -49,9 +49,11 @@ export type UploadProgress = {
   fileAsset?: FileAssetDto;
 };
 
+type UploadAttempt = { key: string; onBytesStored: (id: string) => void };
+
 export type UseFileUploadResult = {
   /** Begin a single upload. Resolves with the finalized FileAssetDto, or rejects on failure. */
-  upload: (file: File) => Promise<FileAssetDto>;
+  upload: (file: File, attempt?: UploadAttempt) => Promise<FileAssetDto>;
   /** Live progress snapshot — re-renders the consumer on every change. */
   progress: UploadProgress | null;
   /** Convenience: true while the hook is mid-flight. */
@@ -112,7 +114,7 @@ export function useFileUpload(options: UploadOptions): UseFileUploadResult {
   }, []);
 
   const upload = useCallback(
-    async (file: File): Promise<FileAssetDto> => {
+    async (file: File, attempt?: UploadAttempt): Promise<FileAssetDto> => {
       cancelledRef.current = false;
       const opts: UploadOptions = { ...DEFAULT_OPTIONS, ...options };
 
@@ -172,7 +174,7 @@ export function useFileUpload(options: UploadOptions): UseFileUploadResult {
 
       let presigned;
       try {
-        presigned = await requestUploadUrl(requestInput);
+        presigned = await requestUploadUrl(requestInput, attempt?.key);
       } catch (e) {
         const message = describeUploadError(e, t);
         setProgress((p) =>
@@ -213,6 +215,7 @@ export function useFileUpload(options: UploadOptions): UseFileUploadResult {
       setProgress((p) => (p ? { ...p, status: "finalizing", percent: 99 } : null));
 
       // ── Step 3 — finalize ──────────────────────────────────────
+      attempt?.onBytesStored(presigned.fileAssetId);
       let dto: FileAssetDto;
       try {
         dto = await finalizeUpload(presigned.fileAssetId);
