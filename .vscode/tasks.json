@@ -45,7 +45,8 @@
             "command": "dotnet",
             "type": "process",
             "args": [
-                "run",
+                "watch",
+                "--non-interactive",
                 "--project",
                 "${workspaceFolder}/src/Host/FSH.Starter.Api"
             ],

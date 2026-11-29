@@ -14,6 +14,9 @@ public interface IFileAccessPolicy
     /// <summary>The OwnerType this policy handles. Must be unique across registered policies.</summary>
     string OwnerType { get; }
 
+    /// <summary>Require a finalized, clean asset before issuing a signed download.</summary>
+    bool RequiresCleanDownload => false;
+
     Task<bool> CanAttachAsync(Guid? ownerId, string currentUserId, CancellationToken cancellationToken);
 
     Task<bool> CanReadAsync(FileAccessContext context, string currentUserId, CancellationToken cancellationToken);
