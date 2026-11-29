@@ -520,3 +520,10 @@ clients/**/.env.local
 # Audit dead-letter queue — runtime fallback when the audit pipeline cannot
 # reach its persistent sink. Local-only by design; never commit.
 **/audit-dlq/
+
+# Local certificate debugging example
+/src/Modules/CertificateExample/
+/src/Tests/Integration.Tests/Tests/CertificateExample/
+/clients/dashboard/src/api/certificate-example.ts
+/clients/dashboard/src/components/certificate-example.tsx
+/clients/dashboard/tests/overview/certificate-example.spec.ts
