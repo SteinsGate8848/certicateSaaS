@@ -50,6 +50,7 @@ const ConfirmEmailPage = lazyNamed(
   "ConfirmEmailPage",
 );
 const OverviewPage = lazyNamed(() => import("@/pages/overview"), "OverviewPage", ["overview"]);
+const StudioPage = lazyNamed(() => import("@/pages/studio/studio"), "StudioPage", ["studio"]);
 const ActivityPage = lazyNamed(() => import("@/pages/activity"), "ActivityPage", ["activity", "audits"]);
 const InvoicesPage = lazyNamed(() => import("@/pages/invoices"), "InvoicesPage", ["subscription"]);
 const InvoiceDetailPage = lazyNamed(() => import("@/pages/invoice-detail"), "InvoiceDetailPage", ["subscription"]);
@@ -175,6 +176,7 @@ export const router = createBrowserRouter([
         errorElement: <RouteError />,
         children: [
           { index: true, element: withSuspense(<OverviewPage />) },
+          { path: "studio/:draftId?", element: withSuspense(<StudioPage />) },
           { path: "activity", element: withSuspense(<ActivityPage />) },
           { path: "subscription", element: withSuspense(<SubscriptionPage />) },
           { path: "wallet", element: withSuspense(<WalletPage />) },

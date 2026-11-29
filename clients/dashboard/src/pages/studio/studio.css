@@ -1,0 +1,111 @@
+.studio-workspace {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  height: 100%;
+  min-height: 36rem;
+}
+
+.studio-panels {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-areas: "chat preview" "chat controls";
+  grid-template-columns: clamp(15.5rem, 32%, 25rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+
+.studio-chat, .studio-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.studio-chat {
+  grid-area: chat;
+  border-right: 1px solid var(--color-border);
+}
+
+.studio-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+}
+
+.studio-user-message {
+  width: fit-content;
+  max-width: 92%;
+  margin-left: auto;
+  border-radius: 1rem 1rem .25rem 1rem;
+  padding: .625rem .875rem;
+  white-space: pre-wrap;
+  background: var(--color-primary-soft);
+  color: var(--color-foreground);
+}
+
+.studio-preview { grid-area: preview; }
+
+.studio-stage {
+  container-type: size;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  background-color: var(--color-muted);
+  background-image: radial-gradient(var(--color-border-strong) .65px, transparent .8px);
+  background-size: .75rem .75rem;
+}
+
+.studio-paper {
+  width: min(calc(100cqw - 2rem), calc((100cqh - 2rem) * var(--paper-ratio)));
+  height: auto;
+}
+
+.studio-controls {
+  grid-area: controls;
+  display: grid;
+  grid-template-columns: clamp(7rem, 28%, 12rem) minmax(0, 1fr);
+  min-height: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.studio-layers, .studio-properties {
+  min-width: 0;
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+.studio-layers {
+  padding-inline: .75rem;
+  border-right: 1px solid var(--color-border);
+}
+
+.studio-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .875rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.studio-panel-heading svg { width: 1rem; height: 1rem; }
+
+@container (max-width: 42rem) {
+  .studio-panels {
+    flex: none;
+    overflow: clip;
+    grid-template-areas: "preview" "controls" "chat";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(14rem, 65cqw, 22rem) auto auto;
+  }
+  .studio-chat {
+    height: clamp(23rem, 65dvh, 35rem);
+    border-right: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}

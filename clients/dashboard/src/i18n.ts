@@ -28,6 +28,7 @@ const eagerCatalogs = {
 // derive from these two maps. Its pt-BR file (optional) is picked up by src/locales/pt-BR.ts; a
 // namespace or key pt-BR lacks renders in English through fallbackChain.
 const lazyCatalogs = {
+  studio: () => import("@/locales/en-US/studio.json"),
   settings: () => import("@/locales/en-US/settings.json"),
   identity: () => import("@/locales/en-US/identity.json"),
   overview: () => import("@/locales/en-US/overview.json"),

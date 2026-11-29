@@ -30,7 +30,7 @@ const catalogFiles = (locale: string): string[] =>
     .sort();
 
 // One entry per shipped namespace. Add new namespaces here as each wave lands.
-const NAMESPACES = ["common", "auth", "settings", "identity", "overview", "subscription", "activity", "catalog", "tickets", "files", "audits", "commandPalette", "notifications", "system", "chat", "health"];
+const NAMESPACES = ["common", "auth", "settings", "identity", "overview", "subscription", "activity", "catalog", "tickets", "files", "audits", "commandPalette", "notifications", "system", "chat", "health", "studio"];
 
 test.describe("i18n catalog parity", () => {
   // The list above is hand-maintained, so it can drift from what actually ships: a namespace
