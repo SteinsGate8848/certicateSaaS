@@ -6,7 +6,7 @@ import { defineConfig, type Connect } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fakeJwt, TEST_USER } from "../helpers/auth-seed.ts";
-import type { Draft, EditJob, JobRef, Proposal, RevisionRequest } from "../../src/api/certificate-studio.ts";
+import type { Draft, EditJob, JobRef, Proposal, RevisionRequest, TemplateVersion } from "../../src/api/certificate-studio.ts";
 import { sampleScene } from "../../src/pages/studio/sample.ts";
 
 async function bytes(req: IncomingMessage) {
@@ -22,6 +22,9 @@ function contract(): Connect.NextHandleFunction {
   const uploadIntents = new Map<string, string>();
   const mimeTypes = new Map<string, string>();
   const fileOwners = new Map<string, { draftId: string; category: string; available: boolean }>();
+  const versions = new Map<string, TemplateVersion & { scene: Draft["scene"] }>();
+  const batches = new Map<string, { batchId: string; name: string; templateVersionId: string }>();
+  const writes = new Map<string, { raw: string; result: unknown }>();
   const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; partial: boolean; draftId: string }>();
   const intents = new Map<string, { body: string; ref: JobRef }>();
   const created = new Map<string, Draft>();
@@ -110,8 +113,59 @@ function contract(): Connect.NextHandleFunction {
       return json({ url: path, expiresAt: new Date(expires) });
     }
     const key = String(req.headers["idempotency-key"] ?? "");
+    const base = "/api/v1/certificates";
+    const versionList = [...versions.values()].reverse();
+    function page<T>(items: T[]) {
+      const pageNumber = Number(url.searchParams.get("pageNumber") ?? 1);
+      const pageSize = Number(url.searchParams.get("pageSize") ?? 20);
+      return { items: items.slice((pageNumber - 1) * pageSize, pageNumber * pageSize), pageNumber, pageSize, totalCount: items.length, totalPages: Math.ceil(items.length / pageSize) };
+    }
+    if (route === base + "/templates") {
+      const latest = versionList.filter((item, index) => versionList.findIndex((v) => v.templateId === item.templateId) === index);
+      const matches = latest.filter((item) => item.name.toLowerCase().includes((url.searchParams.get("search") ?? "").toLowerCase()));
+      return json(page(matches.map((v) => ({ templateId: v.templateId, name: v.name, latestVersionId: v.templateVersionId, versionNumber: v.versionNumber, thumbnailFileId: v.thumbnailFileId, updatedAt: v.publishedAt }))));
+    }
+    if (route.startsWith(base + "/templates/") && route.endsWith("/versions")) {
+      return json(page(versionList.filter((v) => v.templateId === route.split("/").at(-2))));
+    }
+    if (route.startsWith(base + "/template-versions/")) {
+      const version = versions.get(route.split("/").pop()!);
+      return version ? json(version) : json({}, 404);
+    }
+    if (route.startsWith(base + "/batches/")) {
+      const batch = batches.get(route.split("/").pop()!);
+      return batch ? json(batch) : json({}, 404);
+    }
+    if ((route.endsWith("/publish") || route === base + "/batches") && req.method === "POST") {
+      const raw = (await bytes(req)).toString();
+      const input = JSON.parse(raw);
+      if (!key) return json({}, 400);
+      const previous = writes.get(key);
+      if (previous) return raw === previous.raw ? json(previous.result, 201) : json({}, 409);
+      if (route.endsWith("/batches")) {
+        if (!versions.has(input.templateVersionId)) return json({}, 404);
+        const batch = { batchId: randomUUID(), templateVersionId: input.templateVersionId, name: input.name };
+        batches.set(batch.batchId, batch);
+        writes.set(key, { raw, result: batch });
+        return json(batch, 201);
+      }
+      const draft = drafts.get(route.split("/").at(-2)!);
+      if (!draft) return json({}, 404);
+      if (draft.revision !== input.expectedRevision) return json({ code: "REVISION_CONFLICT", currentRevision: draft.revision }, 409);
+      const latest = versionList.find((v) => v.templateId === input.templateId);
+      if (input.templateId && (!latest || latest.templateVersionId !== input.expectedLatestVersionId)) return json({ code: "TEMPLATE_VERSION_CONFLICT", detail: "The latest template version has changed." }, 409);
+      const version: TemplateVersion = { templateId: input.templateId ?? randomUUID(), templateVersionId: randomUUID(),
+        versionNumber: (latest?.versionNumber ?? 0) + 1, name: input.name, publishedAt: new Date().toISOString(), thumbnailFileId: null };
+      versions.set(version.templateVersionId, { ...version, scene: structuredClone(draft.scene) });
+      writes.set(key, { raw, result: version });
+      return json(version, 201);
+    }
     if (route === "/api/v1/certificates/drafts" && req.method === "POST") {
+      const input = JSON.parse((await bytes(req)).toString());
+      const version = versions.get(input.fromTemplateVersionId);
+      if (!key || (input.fromTemplateVersionId && !version)) return json({}, 422);
       const draft = created.get(key) ?? blank();
+      if (version && !created.has(key)) { draft.fromTemplateVersionId = version.templateVersionId; draft.scene = structuredClone(version.scene); }
       created.set(key, draft);
       if (!drafts.has(draft.draftId)) drafts.set(draft.draftId, draft);
       return json(draft, 201);

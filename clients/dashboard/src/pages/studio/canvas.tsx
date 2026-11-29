@@ -36,8 +36,8 @@ function moveBox(box: BoxMm, dx: number, dy: number, page: Scene["page"]): BoxMm
 
 type Props = {
   scene: Scene; selected?: string; changed: string[]; readOnly: boolean; scope: string;
-  onSelect: (id?: string) => void;
-  onMove: (id: string, box: BoxMm) => void;
+  onSelect?: (id?: string) => void;
+  onMove?: (id: string, box: BoxMm) => void;
 };
 export function StudioCanvas({ scene, selected, changed, readOnly, scope, onSelect, onMove }: Props) {
   const { t } = useTranslation("studio");
@@ -58,12 +58,12 @@ export function StudioCanvas({ scene, selected, changed, readOnly, scope, onSele
   return <svg ref={paper} aria-label={t("canvas")} role="group" viewBox={`0 0 ${scene.page.widthMm} ${scene.page.heightMm}`}
     className="studio-paper block select-none shadow-lg"
     style={{ backgroundColor: scene.page.backgroundColor, "--paper-ratio": scene.page.widthMm / scene.page.heightMm } as CSSProperties}
-    onPointerDown={() => onSelect(undefined)}
+    onPointerDown={() => onSelect?.(undefined)}
     onPointerMove={(event) => { const next = dragBox(event); if (next) setMoving(next); }}
     onPointerCancel={() => { drag.current = null; setMoving(null); }}
     onPointerUp={(event) => {
       const next = dragBox(event);
-      if (next && drag.current && !readOnly && (next.box[0] !== drag.current.original[0] || next.box[1] !== drag.current.original[1])) onMove(next.id, next.box);
+      if (next && drag.current && !readOnly && (next.box[0] !== drag.current.original[0] || next.box[1] !== drag.current.original[1])) onMove?.(next.id, next.box);
       drag.current = null;
       setMoving(null);
     }}>
@@ -71,12 +71,13 @@ export function StudioCanvas({ scene, selected, changed, readOnly, scope, onSele
       const [x, y, width, height] = moving?.id === element.id ? moving.box : element.boxMm;
       const active = selected === element.id;
       const highlight = active || changed.includes(element.id);
-      return <g key={element.id} transform={`translate(${x} ${y})`} role="button" tabIndex={0}
-        aria-label={element.id} aria-pressed={active} className="outline-none" style={{ touchAction: "none", cursor: element.locked || readOnly ? "pointer" : "move" }}
-        onFocus={() => onSelect(element.id)}
+      return <g key={element.id} transform={`translate(${x} ${y})`} role={onSelect ? "button" : undefined} tabIndex={onSelect ? 0 : undefined}
+        aria-label={element.id} aria-pressed={onSelect ? active : undefined} className="outline-none" style={{ touchAction: "none", cursor: !onSelect ? "default" : element.locked || readOnly ? "pointer" : "move" }}
+        onFocus={() => onSelect?.(element.id)}
         onPointerDown={(event) => {
           event.stopPropagation();
           if (event.button !== 0 || !event.isPrimary) return;
+          if (!onSelect) return;
           onSelect(element.id);
           event.currentTarget.focus();
           if (readOnly || element.locked) return;
@@ -84,13 +85,13 @@ export function StudioCanvas({ scene, selected, changed, readOnly, scope, onSele
           drag.current = { id: element.id, original: element.boxMm, start: point(event), pointer: event.pointerId };
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") { onSelect(undefined); return; }
+          if (event.key === "Escape") { onSelect?.(undefined); return; }
           if (readOnly || element.locked) return;
           const delta: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
           const step = delta[event.key];
           if (!step) return;
           event.preventDefault();
-          onMove(element.id, moveBox(element.boxMm, step[0], step[1], scene.page));
+          onMove?.(element.id, moveBox(element.boxMm, step[0], step[1], scene.page));
         }}>
         <rect width={width} height={height} fill="transparent" />
         {element.kind === "image" ? <PrivateImage element={element} scope={scope} />

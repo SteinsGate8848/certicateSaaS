@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import type { ParseKeys } from "i18next";
 import { ALL_TRASH_PERMISSIONS } from "@/lib/trash-permissions";
-import { designPermission } from "@/api/certificate-studio";
+import { designPermission, viewPermission } from "@/api/certificate-studio";
 
 export type NavSpec = {
   to: string;
@@ -59,6 +59,7 @@ export type NavSection = {
 // Settings is account-scoped and lives at the very bottom.
 export const topNavTop: NavSpec[] = [
   { to: "/", labelKey: "nav.overview", icon: LayoutDashboard },
+  { to: "/templates", labelKey: "nav.certificateTemplates", icon: Award, perm: viewPermission },
   { to: "/studio", labelKey: "nav.studio", icon: Award, perm: designPermission },
   // Each gate mirrors the permission the page's primary list endpoint enforces
   // server-side (Chat → channels list, Files → /files/mine). Same convention

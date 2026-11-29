@@ -369,6 +369,84 @@ test("generation submits finalized selected references, recovers a partial layou
   expect(afterRetry.scene.elements[0]).toMatchObject({ role: "background", locked: true });
 });
 
+test("publishing, copying and batch creation keep the exact version across lost replies and conflicting publishes", async ({ page, context }) => {
+  test.setTimeout(90000);
+  await createSample(page);
+  const draftUrl = page.url();
+  const title = "November workshop";
+  async function openPublish(p: Page) {
+    await p.getByText("Publish template", { exact: true }).click();
+  }
+  await openPublish(page);
+  await page.getByLabel("Template name", { exact: true }).fill(title);
+  let v1 = "";
+  const publishKeys: string[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/publish")) publishKeys.push(req.headers()["idempotency-key"]); });
+  await page.route("**/publish", async (route) => {
+    v1 = (await (await route.fetch()).json()).templateVersionId;
+    await route.abort("failed");
+  }, { times: 1 });
+  await page.getByRole("button", { name: "Publish first version" }).click();
+  await expect(page.locator("details [role=alert]")).toBeVisible();
+  await page.reload();
+  await openPublish(page);
+  await page.getByRole("button", { name: "Publish first version" }).click();
+  const v1Link = page.getByRole("link", { name: "Version 1", exact: true });
+  await expect(v1Link).toHaveAttribute("href", new RegExp(v1 + "$"));
+  expect(publishKeys).toEqual([publishKeys[0], publishKeys[0]]);
+  const versionUrl = origin + await v1Link.getAttribute("href");
+  const batchPage = await context.newPage();
+  await batchPage.goto(versionUrl);
+  await batchPage.getByRole("button", { name: "Use template" }).click();
+  await expect(batchPage.getByText("Template version · " + v1)).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(versionUrl);
+  await other.getByRole("button", { name: "Edit a copy" }).click();
+  await expect(other.getByText("Saved · Revision 1")).toBeVisible();
+  const oldCopy = await savedDraft(other);
+  expect(oldCopy.fromTemplateVersionId).toBe(v1);
+  expect(oldCopy.draftId).not.toBe(draftUrl.split("/").pop());
+  await layer(other, "title").click();
+  await other.getByLabel("Text", { exact: true }).fill("Edited independent draft");
+  await expect(other.getByText("Saved · Revision 2")).toBeVisible();
+  await page.getByRole("button", { name: "Publish new version" }).click();
+  await expect(page.getByRole("link", { name: "Version 2", exact: true })).toBeVisible();
+  await batchPage.reload();
+  await expect(batchPage.getByText("Template version · " + v1)).toBeVisible();
+  await openPublish(other);
+  await other.getByRole("button", { name: "Publish new version" }).click();
+  await expect(other.getByText(/Another version was published/)).toBeVisible();
+  expect((await savedDraft(other)).scene.elements[0]).toMatchObject({ text: "Edited independent draft" });
+  await other.getByRole("button", { name: "Save a copy" }).click();
+  await expect(other.getByRole("link", { name: "Version 1", exact: true })).not.toHaveAttribute("href", new RegExp(v1 + "$"));
+  await page.goto(origin + "/templates");
+  await page.getByLabel("Template name search").fill("no such certificate");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("No templates match this name.")).toBeVisible();
+  await page.getByLabel("Template name search").fill(title);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: /November workshop.*Version 2/ }).click();
+  await page.getByRole("link", { name: "Version 1", exact: true }).click();
+  let batchId = "";
+  const batchKeys: string[] = [];
+  page.on("request", (req) => { if (req.url().endsWith("/batches")) batchKeys.push(req.headers()["idempotency-key"]); });
+  await page.route("**/certificates/batches", async (route) => {
+    const batch = await (await route.fetch()).json();
+    expect(batch.templateVersionId).toBe(v1);
+    batchId = batch.batchId;
+    await route.abort("failed");
+  }, { times: 1 });
+  const useTemplate = page.getByRole("button", { name: "Use template" });
+  await useTemplate.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+  await page.reload();
+  await useTemplate.click();
+  await expect(page).toHaveURL(origin + "/batches/" + batchId + "/prepare");
+  await page.reload();
+  await expect(page.getByText("Template version · " + v1)).toBeVisible();
+  expect(batchKeys).toEqual([batchKeys[0], batchKeys[0]]);
+});
+
 test("reconciles acknowledged file and draft writes after the connection drops", async ({ page }) => {
   await createSample(page);
   let reservations = 0;
@@ -401,6 +479,25 @@ test("reconciles acknowledged file and draft writes after the connection drops",
   await expect(page.getByText("Saved · Revision 3")).toBeVisible();
   expect(reservations).toBe(1);
   expect(saves).toBe(1);
+});
+
+test("the library keeps its current results while the next page is loading", async ({ page }) => {
+  await page.goto(origin + "/studio-preview");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/certificates/templates?**", async (route) => {
+    const pageNumber = Number(new URL(route.request().url()).searchParams.get("pageNumber"));
+    if (pageNumber === 2) await gate;
+    const item = { templateId: "t" + pageNumber, name: "Asset page " + pageNumber, latestVersionId: "v" + pageNumber,
+      versionNumber: 1, thumbnailFileId: null, updatedAt: "2026-11-29T09:00:00Z" };
+    await route.fulfill({ json: { items: [item], pageNumber, pageSize: 20, totalPages: 2, totalCount: 21 } });
+  });
+  await page.goto(origin + "/templates");
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Asset page 1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  release();
+  await expect(page.getByText("Asset page 2", { exact: true })).toBeVisible();
 });
 
 test("recovers the saved candidate when the Apply response is lost", async ({ page }) => {

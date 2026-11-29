@@ -1,5 +1,7 @@
+import type { PagedResponse } from "@/api/catalog";
 import { apiFetch } from "@/lib/api-client";
 
+export const viewPermission = "Permissions.Certificates.Drafts.View";
 export const designPermission = "Permissions.Certificates.Drafts.Design";
 export type BoxMm = [number, number, number, number];
 export type TextStyle = {
@@ -35,8 +37,8 @@ export type EditJob = JobRef & {
 const base = "/api/v1/certificates";
 const draftPath = (id: string) => base + "/drafts/" + encodeURIComponent(id);
 
-export function createDraft(key: string) {
-  return apiFetch<Draft>(base + "/drafts", { method: "POST", headers: { "Idempotency-Key": key }, body: "{}" });
+export function createDraft(key: string, fromTemplateVersionId?: string) {
+  return apiFetch<Draft>(base + "/drafts", { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ fromTemplateVersionId }) });
 }
 export function readDraft(id: string) {
   return apiFetch<Draft>(draftPath(id));
@@ -48,6 +50,38 @@ export function reviseDraft(id: string, request: RevisionRequest, key: string) {
   return apiFetch<JobRef>(draftPath(id) + "/ai-edits", {
     method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(request),
   });
+}
+export type PublishRequest = { expectedRevision: number; name: string; templateId?: string; expectedLatestVersionId?: string };
+export type TemplateVersion = { templateId: string; templateVersionId: string; versionNumber: number; name: string; thumbnailFileId: string | null; publishedAt: string };
+export type TemplateSummary = { templateId: string; name: string; latestVersionId: string; versionNumber: number; thumbnailFileId: string | null; updatedAt: string };
+type Batch = { batchId: string; name: string; templateVersionId: string };
+
+function pageQuery(pageNumber: number) {
+  return new URLSearchParams({ pageNumber: String(pageNumber), pageSize: "20" });
+}
+export function listTemplates(search: string, pageNumber: number) {
+  const query = pageQuery(pageNumber);
+  query.set("search", search);
+  return apiFetch<PagedResponse<TemplateSummary>>(base + "/templates?" + query);
+}
+export function listVersions(templateId: string, pageNumber: number) {
+  return apiFetch<PagedResponse<TemplateVersion>>(base + "/templates/" + encodeURIComponent(templateId) + "/versions?" + pageQuery(pageNumber));
+}
+export function readVersion(versionId: string) {
+  return apiFetch<TemplateVersion & { scene: Scene }>(base + "/template-versions/" + encodeURIComponent(versionId));
+}
+export function publishDraft(draftId: string, input: PublishRequest, key: string) {
+  return apiFetch<TemplateVersion>(draftPath(draftId) + "/publish", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  });
+}
+export function createBatch(input: Pick<Batch, "name" | "templateVersionId">, key: string) {
+  return apiFetch<Batch>(base + "/batches", {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  });
+}
+export function readBatch(batchId: string) {
+  return apiFetch<Batch>(base + "/batches/" + encodeURIComponent(batchId));
 }
 export function readEditJob(id: string, signal?: AbortSignal) {
   return apiFetch<EditJob>(base + "/jobs/" + encodeURIComponent(id), { signal });

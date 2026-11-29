@@ -10,6 +10,7 @@ import { useDraftAssetUpload } from "./use-draft-asset-upload";
 import { useStudioSubmit } from "./use-studio-submit";
 import { StudioCanvas } from "./canvas";
 import { AssetUpload } from "./asset-upload";
+import { PublishTemplate } from "./publish-template";
 import { Inspector } from "./inspector";
 import { RevisionPanel } from "./revision-panel";
 import { demoSignature, paperPresets, sampleScene } from "./sample";
@@ -62,6 +63,7 @@ function StudioHome({ scope }: { scope: string }) {
     </label>
     <div className="flex flex-wrap gap-2">
       <Button disabled={busy} onClick={() => void openNew()}><FilePlus2 />{t("create")}</Button>
+      <Button asChild variant="outline"><Link to="/templates">{t("templates.title")}</Link></Button>
       {lastDraft && lastDraft !== unavailableId && <Button asChild variant="outline"><Link to={"/studio/" + encodeURIComponent(lastDraft)}>{t("resume")}</Link></Button>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -147,6 +149,7 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
     !scene.elements.some((entry) => entry.kind === "image" && entry.role === role));
   const blocked = editor.status === "conflict" || editor.status === "failed";
   const canUndo = editor.canUndo && !readOnly;
+  const canPublish = !readOnly && !blocked;
   const canRequestEdit = !editor.busy && !assetBusy && !blocked;
   async function prepareBackground() {
     await editor.flush();
@@ -197,6 +200,7 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
       <Button variant="outline" size="sm" disabled={editor.busy} onClick={async () => { if (await editor.replaceFromServer()) preview(null); }}>{t("reload")}</Button>
     </div>}
     {!blocked && editor.error && <p role="alert">{editor.error}</p>}
+    <PublishTemplate scope={scope} draft={initial} disabled={!canPublish} flush={editor.flush} reportConflict={editor.reportConflict} />
     <div className="studio-panels rounded-xl border bg-card shadow-sm">
       <RevisionPanel scope={scope} draftId={initial.draftId} selected={selected} revision={editor.revision}
         currentScene={editor.scene} prepareBackground={prepareBackground} onPaperChange={changePaper}
