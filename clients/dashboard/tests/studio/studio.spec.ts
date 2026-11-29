@@ -165,11 +165,94 @@ test("serializes edits during a slow save, drag undo is one step and image resiz
   await page.keyboard.press("ArrowRight");
   await expect(page.getByText(/Saving…/)).toBeVisible();
   await page.keyboard.press("ArrowRight");
+  // The first PUT is still pending. Undo and redo must operate on the latest local move.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(signature).toHaveAttribute("transform", "translate(121 151)");
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(signature).toHaveAttribute("transform", "translate(122 151)");
   unblock();
   await expect(page.getByText("Saved · Revision 6")).toBeVisible();
   await page.getByLabel("Width (mm)").fill("114");
   await expect(page.getByText("Saved · Revision 7")).toBeVisible();
   expect((await savedDraft(page)).scene.elements[2].boxMm).toEqual([122, 151, 114, 36]);
+});
+
+test("history shortcuts share the buttons' history, preserve text undo and save the redone scene", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
+  await createSample(page);
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const redo = page.getByRole("button", { name: "Redo", exact: true });
+  const signature = layer(page, "signature");
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+  await expect(redo).toHaveAttribute("aria-keyshortcuts", "Control+Y Control+Shift+Z");
+
+  await signature.press("ArrowRight");
+  await signature.press("ArrowDown");
+  await signature.press("Control+z");
+  await expect(signature).toHaveAttribute("transform", "translate(121 151)");
+  await undo.click();
+  await expect(signature).toHaveAttribute("transform", "translate(120 151)");
+  await redo.click();
+  await page.keyboard.press("Control+y");
+  await expect(signature).toHaveAttribute("transform", "translate(121 152)");
+  await expect(redo).toBeDisabled();
+
+  const prompt = page.getByRole("textbox", { name: "AI revision" });
+  await prompt.pressSequentially("g");
+  await prompt.press("Control+z");
+  await expect(prompt).toHaveValue("");
+  await prompt.press("Control+y");
+  await expect(prompt).toHaveValue("g");
+  await expect(signature).toHaveAttribute("transform", "translate(121 152)");
+
+  await layer(page, "title").click();
+  const title = page.getByLabel("Text", { exact: true });
+  const originalTitle = await title.inputValue();
+  await title.press("End");
+  await title.pressSequentially("!");
+  await title.press("Control+z");
+  await expect(title).toHaveValue(originalTitle);
+  await expect(signature).toHaveAttribute("transform", "translate(121 152)");
+
+  await signature.press("ArrowRight");
+  await signature.press("Control+z");
+  await signature.press("Control+Shift+z");
+  await expect(signature).toHaveAttribute("transform", "translate(122 152)");
+  await expect.poll(async () => (await savedDraft(page)).scene.elements[2].boxMm.slice(0, 2)).toEqual([122, 152]);
+  await signature.press("Control+z");
+  await signature.press("ArrowLeft");
+  await expect(redo).toBeDisabled();
+  await expect.poll(async () => (await savedDraft(page)).scene.elements[2].boxMm.slice(0, 2)).toEqual([120, 152]);
+  await page.reload();
+  await expect(signature).toHaveAttribute("transform", "translate(120 152)");
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+});
+
+test("Command shortcuts undo and redo on the canvas and respect candidate preview", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
+  await createSample(page);
+  const signature = layer(page, "signature");
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const redo = page.getByRole("button", { name: "Redo", exact: true });
+  await expect(undo).toHaveAttribute("aria-keyshortcuts", "Meta+Z");
+  await expect(redo).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+Z");
+  await signature.press("ArrowDown");
+  await signature.press("Meta+z");
+  await expect(signature).toHaveAttribute("transform", "translate(120 151)");
+  await signature.press("Meta+Shift+z");
+  await expect(signature).toHaveAttribute("transform", "translate(120 152)");
+
+  await layer(page, "title").click();
+  await requestGold(page);
+  await page.getByRole("button", { name: "Preview candidate" }).click();
+  await expect(undo).toBeDisabled();
+  await signature.press("Meta+z");
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(signature).toHaveAttribute("transform", "translate(120 152)");
+  await expect(undo).toBeEnabled();
+  await expect(redo).toBeDisabled();
 });
 
 test("an old candidate and a stale manual save cannot overwrite the second tab", async ({ page, context }) => {

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, FilePlus2, Image as ImageIcon, Layers, ScanText, SlidersHorizontal, Type, Undo2 } from "lucide-react";
+import { ChevronRight, FilePlus2, Image as ImageIcon, Layers, Redo2, ScanText, SlidersHorizontal, Type, Undo2 } from "lucide-react";
 import { useAuth } from "@/auth/use-auth";
 import { createDraft, designPermission, readDraft, saveDraft, type Draft, type Proposal, type SceneElement } from "@/api/certificate-studio";
 import { Button } from "@/components/ui/button";
@@ -137,6 +137,7 @@ function InitializeDraft({ initial, scope }: { initial: Draft; scope: string }) 
 function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
   const { t } = useTranslation("studio");
   const editor = useDraftEditor(initial);
+  const workspace = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<string>();
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const preview = useCallback((next: Proposal | null) => setProposal(next), []);
@@ -149,8 +150,38 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
     !scene.elements.some((entry) => entry.kind === "image" && entry.role === role));
   const blocked = editor.status === "conflict" || editor.status === "failed";
   const canUndo = editor.canUndo && !readOnly;
+  const canRedo = editor.canRedo && !readOnly;
   const canPublish = !readOnly && !blocked;
   const canRequestEdit = !editor.busy && !assetBusy && !blocked;
+  const usesCommandKey = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  const undoShortcut = usesCommandKey ? "⌘Z" : "Ctrl+Z";
+  const redoShortcut = usesCommandKey ? "⇧⌘Z" : "Ctrl+Y";
+
+  const handleHistoryShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const hasModifier = usesCommandKey ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!hasModifier || event.altKey || event.isComposing || event.repeat || event.defaultPrevented) return;
+
+    // Text inputs own their native undo history. Shell controls and dialogs own their shortcuts too.
+    const target = event.target;
+    if (!(target instanceof Element) || (target !== document.body && !workspace.current?.contains(target))) return;
+    if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], dialog, [role="dialog"], [role="alertdialog"]')) return;
+
+    const key = event.key.toLowerCase();
+    const wantsUndo = key === "z" && !event.shiftKey;
+    const wantsRedo = (key === "z" && event.shiftKey) || (!usesCommandKey && key === "y" && !event.shiftKey);
+    if (wantsUndo && canUndo) {
+      event.preventDefault();
+      editor.undo();
+    } else if (wantsRedo && canRedo) {
+      event.preventDefault();
+      editor.redo();
+    }
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", handleHistoryShortcut);
+    return () => document.removeEventListener("keydown", handleHistoryShortcut);
+  }, []);
+
   async function prepareBackground() {
     await editor.flush();
     // The server requires unlocking in a separate saved revision before changing a decoration.
@@ -183,14 +214,22 @@ function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
     editor.edit({ ...editor.scene, elements: editor.scene.elements.map((item) => item.id === next.id ? next : item) });
   }
   const paper = paperPresets.find(({ widthMm, heightMm }) => widthMm === scene.page.widthMm && heightMm === scene.page.heightMm);
-  return <div className="studio-workspace">
+  return <div ref={workspace} className="studio-workspace">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2"><Link className="text-sm text-muted-foreground hover:underline" to="/studio">{t("title")}</Link>
         <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
         <h1 className="text-lg font-semibold">{t("draft")}</h1></div>
-      <div className="flex items-center gap-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
         <span role="status" className="tabular-nums">{t(editor.status)} · {t("revision", { number: editor.revision })}</span>
-        <Button variant="outline" size="sm" disabled={!canUndo} onClick={editor.undo}><Undo2 />{t("undo")}</Button>
+        <Button variant="outline" size="sm" disabled={!canUndo} onClick={editor.undo}
+          title={undoShortcut} aria-keyshortcuts={usesCommandKey ? "Meta+Z" : "Control+Z"}>
+          <Undo2 />{t("undo")}<kbd aria-hidden className="hidden text-xs text-muted-foreground lg:inline">{undoShortcut}</kbd>
+        </Button>
+        <Button variant="outline" size="sm" disabled={!canRedo} onClick={editor.redo}
+          title={usesCommandKey ? redoShortcut : "Ctrl+Y / Ctrl+Shift+Z"}
+          aria-keyshortcuts={usesCommandKey ? "Meta+Shift+Z" : "Control+Y Control+Shift+Z"}>
+          <Redo2 />{t("redo")}<kbd aria-hidden className="hidden text-xs text-muted-foreground lg:inline">{redoShortcut}</kbd>
+        </Button>
       </div>
     </header>
     {blocked && <div role="alert" className="space-x-2 rounded-md border p-3 text-sm">

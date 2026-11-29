@@ -8,7 +8,8 @@ type SaveStatus = "saved" | "dirty" | "saving" | "failed" | "conflict";
 export function useDraftEditor(initial: Draft) {
   const saved = useRef(initial);
   const latest = useRef(initial.scene);
-  const history = useRef<Scene[]>([]);
+  const undoHistory = useRef<Scene[]>([]);
+  const redoHistory = useRef<Scene[]>([]);
   const timer = useRef<number | undefined>(undefined);
   const unconfirmed = useRef<Scene | null>(null);
   const pending = useRef<Promise<void> | null>(null);
@@ -70,14 +71,25 @@ export function useDraftEditor(initial: Draft) {
     if (exclusive.current) return;
     const next = typeof update === "function" ? update(latest.current) : update;
     if (next === latest.current) return;
-    history.current.push(latest.current);
+    undoHistory.current.push(latest.current);
+    redoHistory.current = [];
     queue(next);
   }
 
   function undo() {
     if (exclusive.current) return;
-    const previous = history.current.pop();
-    if (previous) queue(previous);
+    const previous = undoHistory.current.pop();
+    if (!previous) return;
+    redoHistory.current.push(latest.current);
+    queue(previous);
+  }
+
+  function redo() {
+    if (exclusive.current) return;
+    const next = redoHistory.current.pop();
+    if (!next) return;
+    undoHistory.current.push(latest.current);
+    queue(next);
   }
 
   // Apply and explicit reload own the baseline until the server replies.
@@ -92,8 +104,9 @@ export function useDraftEditor(initial: Draft) {
       const result = proposal
         ? await saveDraft(initial.draftId, proposal.baseRevision, proposal.scene, proposal.candidateId)
         : await readDraft(initial.draftId);
-      if (proposal) history.current.push(saved.current.scene);
-      else history.current = [];
+      if (proposal) undoHistory.current.push(saved.current.scene);
+      else undoHistory.current = [];
+      redoHistory.current = [];
       saved.current = result;
       latest.current = result.scene;
       unconfirmed.current = null;
@@ -163,5 +176,8 @@ export function useDraftEditor(initial: Draft) {
     };
   }, [flush]);
 
-  return { scene, revision, status, error, busy, canUndo: history.current.length > 0, edit, undo, flush, retry, replaceFromServer, reportConflict: report };
+  return {
+    scene, revision, status, error, busy, canUndo: undoHistory.current.length > 0, canRedo: redoHistory.current.length > 0,
+    edit, undo, redo, flush, retry, replaceFromServer, reportConflict: report,
+  };
 }

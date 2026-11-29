@@ -80,6 +80,7 @@
   "conflict": "Revision conflict",
   "failed": "Save failed",
   "undo": "Undo",
+  "redo": "Redo",
   "retry": "Retry",
   "reload": "Load server version",
   "conflict.detail": "Another revision was saved. Your local work is still visible. Loading the server version replaces your local changes.",
