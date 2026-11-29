@@ -14,6 +14,7 @@ public sealed class CertificatesDbContext(
     IOptions<DatabaseOptions> settings, IHostEnvironment environment)
     : BaseDbContext(tenant, options, settings, environment)
 {
+    public DbSet<CertificateTemplateVersion> TemplateVersions => Set<CertificateTemplateVersion>();
     public DbSet<CertificateDraft> Drafts => Set<CertificateDraft>();
     public DbSet<CertificateEditJob> EditJobs => Set<CertificateEditJob>();
 
@@ -36,6 +37,14 @@ public sealed class CertificatesDbContext(
         var draft = modelBuilder.Entity<CertificateDraft>();
         draft.Property(x => x.Scene).HasColumnType("jsonb");
         draft.Property(x => x.Revision).IsConcurrencyToken();
+
+        var version = modelBuilder.Entity<CertificateTemplateVersion>();
+        version.Property<string>("TenantId").HasMaxLength(64);
+        version.Property(x => x.Name).HasMaxLength(160);
+        version.Property(x => x.IdempotencyKey).HasMaxLength(128);
+        version.Property(x => x.Scene).HasColumnType("jsonb");
+        version.HasIndex("TenantId", nameof(CertificateTemplateVersion.TemplateId), nameof(CertificateTemplateVersion.VersionNumber)).IsUnique();
+        version.HasIndex("TenantId", nameof(CertificateTemplateVersion.IdempotencyKey)).IsUnique();
 
         var job = modelBuilder.Entity<CertificateEditJob>();
         job.Property<string>("TenantId").HasMaxLength(64);

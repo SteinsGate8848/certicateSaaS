@@ -25,7 +25,7 @@ namespace FSH.Modules.Certificates;
 
 public sealed class CertificatesModule : IModule
 {
-    /// <summary>Registers draft persistence, file ownership checks, the edit worker and its DeepSeek HTTP client during host startup.</summary>
+    /// <summary>Registers draft persistence, file ownership checks, the edit worker and its text, vision and private storage clients during host startup.</summary>
     /// <param name="builder">Host whose service collection receives the module registrations.</param>
     public void ConfigureServices(IHostApplicationBuilder builder)
     {
@@ -36,7 +36,16 @@ public sealed class CertificatesModule : IModule
         builder.Services.AddScoped<IFileAccessPolicy, DraftFilePolicy>();
         builder.Services.AddScoped<DraftAssetAccess>();
         builder.Services.AddScoped<EditWorker>();
-        builder.Services.AddHttpClient<DeepSeekEditor>(client =>
+        builder.Services.AddScoped<TemplateGenerator>();
+#pragma warning disable S1075
+        builder.Services.AddHttpClient<GeminiClient>(client =>
+        {
+            client.BaseAddress = new Uri("https://generativelanguage.googleapis.com/");
+            client.Timeout = TimeSpan.FromSeconds(120);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+#pragma warning restore S1075
+        builder.Services.AddHttpClient<DraftImageTransfer>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        builder.Services.AddHttpClient<CertificateTextEditor>(client =>
         {
             // This client carries the DeepSeek credential only to the provider's fixed HTTPS origin.
 #pragma warning disable S1075
@@ -46,7 +55,7 @@ public sealed class CertificatesModule : IModule
         });
     }
 
-    /// <summary>Maps the authenticated draft and job endpoints and schedules recovery when a recurring job manager is available.</summary>
+    /// <summary>Maps the authenticated draft, template and job endpoints and schedules recovery when a recurring job manager is available.</summary>
     /// <param name="endpoints">Route builder for the API host. Its service provider supplies the job scheduler.</param>
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {

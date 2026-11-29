@@ -18,7 +18,7 @@ namespace FSH.Starter.Migrations.PostgreSQL.Files
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("files")
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -28,6 +28,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Files
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Category")
+                        .HasColumnType("text");
 
                     b.Property<string>("ContentType")
                         .IsRequired()

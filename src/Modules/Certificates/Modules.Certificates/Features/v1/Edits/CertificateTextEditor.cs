@@ -6,7 +6,8 @@ using FSH.Modules.Certificates.Domain;
 
 namespace FSH.Modules.Certificates.Features.v1.Edits;
 
-public sealed class DeepSeekEditor(HttpClient client)
+/// <summary>Routes structured certificate text requests to the provider and model captured at admission.</summary>
+public sealed class CertificateTextEditor(HttpClient client, GeminiClient gemini)
 {
     internal const string PromptVersion = "certificate-revise-v1";
     private const string Instructions = """
@@ -32,8 +33,7 @@ public sealed class DeepSeekEditor(HttpClient client)
     internal async Task<ModelReply> GenerateAsync(CertificateEditJob job, ReviseRequest edit, JsonElement scene, string[] targets,
         CancellationToken cancellationToken)
     {
-        string? apiKey = Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY");
-        if (string.IsNullOrWhiteSpace(apiKey) || job.Provider != "DeepSeek" || job.PromptVersion != PromptVersion)
+        if (job.PromptVersion != PromptVersion)
         {
             throw new StudioException(503, "AI_NOT_CONFIGURED");
         }
@@ -44,13 +44,28 @@ public sealed class DeepSeekEditor(HttpClient client)
         var fields = scene.GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("key").GetString());
         var input = new { job.BaseRevision, edit.Prompt, targets, page = scene.GetProperty("page"), fields, elements,
             repair = job.Attempts > 1 ? "Previous output failed validation. Return a valid minimal JSON change." : null };
+        return await CompleteAsync(job, Instructions, input, LayoutProposal.EditSchema, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Obtains structured text using the provider and model captured on the job. The caller validates the proposed business change.</summary>
+    internal async Task<ModelReply> CompleteAsync(CertificateEditJob job, string instructions, object input, object schema, CancellationToken cancellationToken)
+    {
+        if (job.Provider == "Gemini")
+        {
+            return await gemini.TextAsync(job.ModelId, instructions, [new { text = JsonSerializer.Serialize(input) }], schema, cancellationToken).ConfigureAwait(false);
+        }
+        string? apiKey = Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY");
+        if (job.Provider != "DeepSeek" || string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new StudioException(503, "AI_NOT_CONFIGURED");
+        }
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         request.Content = JsonContent.Create(new
         {
             model = job.ModelId, response_format = new { type = "json_object" }, thinking = new { type = "disabled" },
-            max_tokens = 1200,
-            messages = new[] { new { role = "system", content = Instructions }, new { role = "user", content = JsonSerializer.Serialize(input) } }
+            max_tokens = 1800,
+            messages = new[] { new { role = "system", content = instructions }, new { role = "user", content = JsonSerializer.Serialize(input) } }
         });
         using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)

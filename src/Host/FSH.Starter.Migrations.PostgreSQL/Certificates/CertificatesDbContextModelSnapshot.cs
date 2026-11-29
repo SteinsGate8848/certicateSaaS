@@ -29,6 +29,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("FromTemplateVersionId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
@@ -60,6 +63,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("BackgroundFileId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("BaseRevision")
                         .HasColumnType("integer");
 
@@ -83,6 +89,12 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<bool>("ImageAttempted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ImageModel")
+                        .HasColumnType("text");
 
                     b.Property<Guid?>("LeaseId")
                         .IsConcurrencyToken()
@@ -109,6 +121,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.Property<string>("ProviderRequestId")
                         .HasColumnType("text");
 
+                    b.Property<string>("ReferenceStyle")
+                        .HasColumnType("text");
+
                     b.Property<string>("RequestHash")
                         .IsRequired()
                         .HasColumnType("text");
@@ -116,6 +131,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.Property<string>("RequestJson")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("RequestedBy")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("ResultJson")
                         .HasColumnType("jsonb");
@@ -132,6 +150,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.Property<string>("TokenUsage")
                         .HasColumnType("text");
 
+                    b.Property<string>("VisionModel")
+                        .HasColumnType("text");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DraftId");
@@ -146,6 +167,61 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                         .IsUnique();
 
                     b.ToTable("EditJobs", "certificates");
+
+                    b.HasAnnotation("Finbuckle:MultiTenant", true);
+                });
+
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateTemplateVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<Guid[]>("AssetIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Scene")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "TemplateId", "VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("TemplateVersions", "certificates");
 
                     b.HasAnnotation("Finbuckle:MultiTenant", true);
                 });

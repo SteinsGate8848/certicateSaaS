@@ -19,6 +19,7 @@ public sealed class FileAsset : AggregateRoot<Guid>, ISoftDeletable
     public Guid? OwnerId { get; private set; }
     public string FileName { get; private set; } = default!;
     public string OriginalFileName { get; private set; } = default!;
+    public string? Category { get; private set; }
     public string ContentType { get; private set; } = default!;
     public long SizeBytes { get; private set; }
     public string StorageKey { get; private set; } = default!;
@@ -49,7 +50,8 @@ public sealed class FileAsset : AggregateRoot<Guid>, ISoftDeletable
         string storageKey,
         Visibility visibility,
         string createdByUserId,
-        DateTimeOffset uploadDeadline)
+        DateTimeOffset uploadDeadline,
+        string? category = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerType);
         ArgumentException.ThrowIfNullOrWhiteSpace(originalFileName);
@@ -66,6 +68,7 @@ public sealed class FileAsset : AggregateRoot<Guid>, ISoftDeletable
         {
             Id = id == Guid.Empty ? Guid.CreateVersion7() : id,
             OwnerType = ownerType,
+            Category = category,
             OwnerId = ownerId,
             OriginalFileName = originalFileName,
             FileName = sanitizedFileName,

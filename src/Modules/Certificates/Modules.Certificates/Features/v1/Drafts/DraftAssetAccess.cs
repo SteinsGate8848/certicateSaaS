@@ -35,11 +35,16 @@ public sealed class DraftFilePolicy(CertificatesDbContext db, IUserPermissionSer
     /// <param name="context">File metadata containing the owning draft ID.</param>
     /// <param name="currentUserId">Identity whose draft view permission is checked.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
-    /// <returns>True when the draft is visible to the tenant and the caller has view permission. The download handler also checks scan status.</returns>
-    public Task<bool> CanReadAsync(FileAccessContext context, string currentUserId, CancellationToken cancellationToken)
+    /// <returns>True when the draft is visible to the tenant and the caller has view permission. Published versions retain access to their exact file IDs. The download handler also checks scan status.</returns>
+    public async Task<bool> CanReadAsync(FileAccessContext context, string currentUserId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return HasAccessAsync(context.OwnerId, currentUserId, CertificatePermissions.View, cancellationToken);
+        if (!await permissions.HasPermissionAsync(currentUserId, CertificatePermissions.View, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+        return await db.Drafts.AnyAsync(x => x.Id == context.OwnerId, cancellationToken).ConfigureAwait(false)
+            || await db.TemplateVersions.AnyAsync(v => v.AssetIds.Contains(context.FileAssetId), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Protects files that may still be referenced by a draft or a pending candidate.</summary>
@@ -68,36 +73,36 @@ public sealed class DraftFilePolicy(CertificatesDbContext db, IUserPermissionSer
 
 public sealed class RequestUploadUrlCommandValidator : AbstractValidator<RequestUploadUrlCommand>
 {
-    /// <summary>Registers upload rules for private PNG or JPEG certificate signatures owned by a draft.</summary>
+    /// <summary>Restricts draft uploads to private, size-limited PNG or JPEG signature, logo, background and reference categories.</summary>
     /// <param name="configuration">Host settings used to verify that private S3 storage is configured.</param>
     public RequestUploadUrlCommandValidator(IConfiguration configuration)
     {
         When(x => string.Equals(x.OwnerType, DraftFilePolicy.DraftOwner, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(x.Category, DraftFilePolicy.Category, StringComparison.OrdinalIgnoreCase), () =>
+            || (x.Category != null && x.Category.StartsWith("certificate-", StringComparison.OrdinalIgnoreCase)), () =>
         {
             RuleFor(x => x.OwnerType).Equal(DraftFilePolicy.DraftOwner);
-            RuleFor(x => x.Category).Equal(DraftFilePolicy.Category);
+            RuleFor(x => x.Category).Must(category => category is DraftFilePolicy.Category or "certificate-reference" or "certificate-logo" or "certificate-background");
             RuleFor(x => x.Visibility).Equal(Visibility.Private);
             RuleFor(x => x.OwnerId).NotEmpty();
             RuleFor(x => x.ContentType).Must(type => type is "image/png" or "image/jpeg");
             // Local storage serves files directly from wwwroot. Only S3 issues private signed URLs.
             RuleFor(x => x.Category).Must(_ => string.Equals(configuration["Storage:Provider"], "s3", StringComparison.OrdinalIgnoreCase))
-                .WithMessage("Configure private S3 storage for certificate signatures.");
+                .WithMessage("Configure private S3 storage for certificate images.");
         });
     }
 }
 
-public sealed class DraftAssetAccess(IMediator mediator)
+public sealed class DraftAssetAccess(IMediator mediator, CertificatesDbContext db)
 {
     /// <summary>Checks every distinct file reference in a structurally validated scene against Files metadata.</summary>
-    /// <param name="draftId">Only this draft may own the referenced images.</param>
+    /// <param name="draftId">Draft owning the images or copied from the version retaining those exact images.</param>
     /// <param name="scene">Scene whose image elements contain validated file IDs.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>Completes when every image is available, clean, private and owned by the draft.</returns>
     /// <exception cref="StudioException">An image is missing, inaccessible or unsuitable for this draft.</exception>
     internal async Task ValidateSceneAsync(Guid draftId, JsonElement scene, CancellationToken cancellationToken)
     {
-        var verified = new HashSet<Guid>();
+        var verified = new HashSet<(Guid, string)>();
         foreach (JsonElement element in scene.GetProperty("elements").EnumerateArray())
         {
             if (element.GetProperty("kind").GetString() != "image")
@@ -105,26 +110,42 @@ public sealed class DraftAssetAccess(IMediator mediator)
                 continue;
             }
             Guid fileId = element.GetProperty("fileAssetId").GetGuid();
-            if (!verified.Add(fileId))
+            string role = element.GetProperty("role").GetString()!;
+            if (!verified.Add((fileId, role)))
             {
                 continue;
             }
 
             string path = $"elements.{element.GetProperty("id").GetString()}.fileAssetId";
-            FileAssetDto asset;
-            try
-            {
-                asset = await mediator.Send(new GetFileMetadataQuery(fileId), cancellationToken).ConfigureAwait(false);
-            }
-            catch (NotFoundException)
-            {
-                throw StudioException.Invalid(path);
-            }
-            if (asset.OwnerType != DraftFilePolicy.DraftOwner || asset.OwnerId != draftId || asset.Visibility != Visibility.Private ||
-                asset.Status != FileAssetStatus.Available || asset.ScanStatus != 1 || asset.ContentType is not ("image/png" or "image/jpeg"))
-            {
-                throw StudioException.Invalid(path);
-            }
+            await RequireImageAsync(draftId, fileId, "certificate-" + role, path, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Returns a clean private image of the requested category owned by the draft or inherited from its exact source version.</summary>
+    internal async Task<FileAssetDto> RequireImageAsync(Guid draftId, Guid fileId, string category, string path, CancellationToken cancellationToken)
+    {
+        FileAssetDto asset;
+        try
+        {
+            asset = await mediator.Send(new GetFileMetadataQuery(fileId), cancellationToken).ConfigureAwait(false);
+        }
+        catch (NotFoundException)
+        {
+            throw StudioException.Invalid(path);
+        }
+        // Only published layer assets may be inherited. Reference photos always belong to this draft.
+        bool owned = asset.OwnerId == draftId;
+        if (!owned && category != "certificate-reference")
+        {
+            owned = await db.TemplateVersions.AnyAsync(v => v.AssetIds.Contains(fileId)
+                && db.Drafts.Any(d => d.Id == draftId && d.FromTemplateVersionId == v.Id), cancellationToken).ConfigureAwait(false);
+        }
+        if (!owned || asset.OwnerType != DraftFilePolicy.DraftOwner || (asset.Category ?? DraftFilePolicy.Category) != category ||
+            asset.Visibility != Visibility.Private || asset.Status != FileAssetStatus.Available || asset.ScanStatus != 1 ||
+            asset.ContentType is not ("image/png" or "image/jpeg"))
+        {
+            throw StudioException.Invalid(path);
+        }
+        return asset;
     }
 }

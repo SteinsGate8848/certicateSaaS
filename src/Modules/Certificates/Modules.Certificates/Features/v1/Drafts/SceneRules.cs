@@ -79,10 +79,20 @@ internal static class SceneRules
     /// <param name="previous">Saved scene at the base revision.</param>
     /// <param name="next">Proposed replacement. A locked layer may be unlocked in a separate save.</param>
     /// <exception cref="StudioException">A locked layer changed or moved in the layer order, or a retained field element changed its binding.</exception>
-    internal static void ValidateTransition(JsonElement previous, JsonElement next)
+    /// <param name="allowNewBackground">A verified generation candidate may insert a bottom layer while preserving the order of all existing layers.</param>
+    internal static void ValidateTransition(JsonElement previous, JsonElement next, bool allowNewBackground = false)
     {
         var elements = next.GetProperty("elements").EnumerateArray().Select((item, index) => (item, index))
             .ToDictionary(pair => pair.item.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        // A new bottom layer shifts every existing index by one without changing the stack of saved layers.
+        int shift = 0;
+        var nextLayers = next.GetProperty("elements");
+        if (allowNewBackground && nextLayers.GetArrayLength() > 0 && nextLayers[0].TryGetProperty("role", out var role) && role.GetString() == "background")
+        {
+            string? bottomId = nextLayers[0].GetProperty("id").GetString();
+            bool inserted = !previous.GetProperty("elements").EnumerateArray().Any(x => x.GetProperty("id").GetString() == bottomId);
+            shift = inserted ? 1 : 0;
+        }
         foreach (var (before, index) in Items(previous, "elements", 200))
         {
             string id = before.GetProperty("id").GetString()!;
@@ -91,7 +101,7 @@ internal static class SceneRules
             if (before.GetProperty("locked").GetBoolean())
             {
                 // Unlocking is a separate save. Changing content in the same request is rejected.
-                Require(exists && after.index == index, path + ".locked");
+                Require(exists && after.index == index + shift, path + ".locked");
                 JsonNode unlocked = JsonNode.Parse(before.GetRawText())!;
                 unlocked["locked"] = after.item.GetProperty("locked").GetBoolean();
                 Require(JsonNode.DeepEquals(unlocked, JsonNode.Parse(after.item.GetRawText())), path + ".locked");

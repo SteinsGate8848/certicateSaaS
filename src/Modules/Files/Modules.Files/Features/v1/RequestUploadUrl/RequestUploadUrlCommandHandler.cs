@@ -110,7 +110,8 @@ public sealed class RequestUploadUrlCommandHandler(
             storageKey: storageKey,
             visibility: cmd.Visibility,
             createdByUserId: userId.ToString(),
-            uploadDeadline: DateTimeOffset.UtcNow.Add(ttl));
+            uploadDeadline: DateTimeOffset.UtcNow.Add(ttl),
+            category: cmd.Category);
 
         db.FileAssets.Add(asset);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

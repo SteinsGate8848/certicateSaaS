@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Security.Claims;
+using FSH.Framework.Core.Context;
+using FSH.Framework.Shared.Constants;
 using Finbuckle.MultiTenant;
 using Finbuckle.MultiTenant.Abstractions;
 using FSH.Framework.Jobs.Services;
@@ -75,16 +78,30 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
         }
         try
         {
-            var editor = scope.ServiceProvider.GetRequiredService<DeepSeekEditor>();
-            JsonElement result = await BuildResultAsync(db, job, editor, cancellationToken).ConfigureAwait(false);
+            JsonElement result;
+            if (job.PromptVersion == LayoutProposal.PromptVersion)
+            {
+                // Restore only the authenticated actor and tenant recorded at admission. Files checks permissions anew.
+                var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, job.RequestedBy!.Value.ToString()),
+                    new Claim(CustomClaims.Tenant, tenantId)], "CertificateJob");
+                scope.ServiceProvider.GetRequiredService<ICurrentUserInitializer>().SetCurrentUser(new ClaimsPrincipal(identity));
+                var generator = scope.ServiceProvider.GetRequiredService<TemplateGenerator>();
+                var edit = JsonSerializer.Deserialize<ReviseRequest>(job.RequestJson)!;
+                result = await generator.GenerateAsync(db, job, edit, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var editor = scope.ServiceProvider.GetRequiredService<CertificateTextEditor>();
+                result = await BuildResultAsync(db, job, editor, cancellationToken).ConfigureAwait(false);
+            }
             job.ResultJson = result.GetRawText();
-            job.Status = "succeeded";
+            job.Status = result.TryGetProperty("warning", out var warning) && warning.ValueKind == JsonValueKind.String ? "partiallySucceeded" : "succeeded";
             if (result.TryGetProperty("candidateId", out var candidate))
             {
                 job.CandidateId = candidate.GetGuid();
             }
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or StudioException or KeyNotFoundException or InvalidOperationException ||
+        catch (Exception error) when (error is HttpRequestException or JsonException or StudioException or KeyNotFoundException or InvalidOperationException or FormatException or FSH.Framework.Core.Exceptions.CustomException ||
             (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             string code = error is StudioException problem ? problem.Code : "AI_PROVIDER_FAILED";
@@ -125,7 +142,7 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
     /// <param name="ct">Cancels provider I/O and database writes.</param>
     /// <returns>A clarification or validated proposal for the worker to store. Up to two text calls are allowed per job.</returns>
     /// <exception cref="StudioException">Both permitted attempts have been consumed without producing a valid edit.</exception>
-    private static async Task<JsonElement> BuildResultAsync(CertificatesDbContext db, CertificateEditJob job, DeepSeekEditor editor, CancellationToken ct)
+    private static async Task<JsonElement> BuildResultAsync(CertificatesDbContext db, CertificateEditJob job, CertificateTextEditor editor, CancellationToken ct)
     {
         var edit = JsonSerializer.Deserialize<ReviseRequest>(job.RequestJson)!;
         JsonElement scene = JsonSerializer.Deserialize<JsonElement>(job.BaseScene);

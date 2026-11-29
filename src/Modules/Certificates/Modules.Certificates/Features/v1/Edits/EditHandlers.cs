@@ -6,6 +6,7 @@ using FSH.Framework.Jobs.Services;
 using FSH.Modules.Certificates.Contracts;
 using FSH.Modules.Certificates.Data;
 using FSH.Modules.Certificates.Domain;
+using FSH.Modules.Certificates.Features.v1.Drafts;
 using Mediator;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -15,26 +16,28 @@ namespace FSH.Modules.Certificates.Features.v1.Edits;
 
 public sealed class RequestEditCommandValidator : AbstractValidator<RequestEditCommand>
 {
-    /// <summary>Validates the revise request envelope, key and input limits. Element ownership and revision are checked when loading the draft.</summary>
+    /// <summary>Validates the layout or revision request envelope, key and input limits. Element ownership and revision are checked when loading the draft.</summary>
     public RequestEditCommandValidator()
     {
         RuleFor(x => x.IdempotencyKey).NotEmpty().MaximumLength(128);
-        RuleFor(x => x.Edit.Mode).Equal("revise");
+        RuleFor(x => x.Edit.Mode).Must(mode => mode is "generate" or "revise");
         RuleFor(x => x.Edit.Prompt).NotEmpty().MaximumLength(2000);
         RuleFor(x => x.Edit.BaseRevision).GreaterThan(0);
         RuleFor(x => x.Edit.TargetElementIds).NotNull().Must(ids => ids is { Length: <= 200 });
-        RuleFor(x => x.Edit.ReferenceFileIds).NotNull().Empty();
+        RuleFor(x => x.Edit.ReferenceFileIds).NotNull().Must(ids => ids is { Length: <= 3 } && ids.All(id => id != Guid.Empty) && ids.Distinct().Count() == ids.Length);
+        RuleFor(x => x.Edit.TargetElementIds).Empty().When(x => x.Edit.Mode == "generate");
+        RuleFor(x => x.Edit.ReferenceFileIds).Empty().When(x => x.Edit.Mode == "revise" && !LayoutProposal.IsBackgroundOnly(x.Edit));
     }
 }
 
 public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser currentUser, IConfiguration config,
-    IJobService queue, ILogger<RequestEditHandler> logger) : ICommandHandler<RequestEditCommand, JobRef>
+    IJobService queue, ILogger<RequestEditHandler> logger, DraftAssetAccess assets) : ICommandHandler<RequestEditCommand, JobRef>
 {
     /// <summary>Reserves a tenant-scoped edit job for the saved revision and queues it after commit.</summary>
     /// <param name="command">Target draft, idempotency key and validated edit request. Identical replays reuse their reservation.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>A polling reference for the original or newly accepted job. The draft is updated only when a candidate is saved.</returns>
-    /// <exception cref="StudioException">The draft is unavailable, the key or revision conflicts, the selection is invalid, the quota is exhausted or the provider is unconfigured.</exception>
+    /// <exception cref="StudioException">The draft or reference is unavailable, the key or revision conflicts, selection is invalid, quota is exhausted or the provider is unconfigured.</exception>
     public async ValueTask<JobRef> Handle(RequestEditCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -60,10 +63,30 @@ public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser cu
         {
             throw StudioException.Conflict(draft.Revision);
         }
-        EditProposal.ResolveTargets(draft.ToDto().Scene, command.Edit.TargetElementIds);
-        string? provider = config["CertificateAI:Text:ActiveProvider"];
-        string? model = config["CertificateAI:Text:Providers:DeepSeek:ModelId"];
-        if (provider != "DeepSeek" || string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY")))
+        bool backgroundOnly = LayoutProposal.IsBackgroundOnly(command.Edit);
+        bool layout = command.Edit.Mode == "generate" || backgroundOnly;
+        if (command.Edit.Mode == "revise")
+        {
+            JsonElement saved = draft.ToDto().Scene;
+            string[] selected = command.Edit.TargetElementIds;
+            if (!backgroundOnly || selected.Length > 0)
+            {
+                EditProposal.ResolveTargets(saved, selected);
+            }
+            if (backgroundOnly && selected.Any(id => !saved.GetProperty("elements").EnumerateArray().Any(layer =>
+                layer.GetProperty("id").GetString() == id && layer.TryGetProperty("role", out var role) && role.GetString() == "background")))
+            {
+                throw new StudioException(422, "INVALID_SELECTION", "targetElementIds");
+            }
+        }
+        foreach (Guid reference in command.Edit.ReferenceFileIds)
+        {
+            await assets.RequireImageAsync(draft.Id, reference, "certificate-reference", "referenceFileIds", cancellationToken).ConfigureAwait(false);
+        }
+        string provider = config["CertificateAI:Text:ActiveProvider"] ?? throw new StudioException(503, "AI_NOT_CONFIGURED");
+        string? model = config[$"CertificateAI:Text:Providers:{provider}:ModelId"];
+        string? credential = provider switch { "DeepSeek" => "DEEPSEEK_API_KEY", "Gemini" => "GEMINI_API_KEY", _ => null };
+        if (string.IsNullOrWhiteSpace(model) || credential is null || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(credential)))
         {
             throw new StudioException(503, "AI_NOT_CONFIGURED");
         }
@@ -80,7 +103,9 @@ public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser cu
             DraftId = draft.Id, BaseRevision = draft.Revision, BaseScene = draft.Scene,
             IdempotencyKey = command.IdempotencyKey, RequestHash = hash,
             RequestJson = JsonSerializer.Serialize(command.Edit), Provider = provider, ModelId = model,
-            PromptVersion = DeepSeekEditor.PromptVersion
+            PromptVersion = layout ? LayoutProposal.PromptVersion : CertificateTextEditor.PromptVersion,
+            RequestedBy = currentUser.GetUserId(), ImageModel = config["Gemini:ImageModel"],
+            VisionModel = config["CertificateAI:Text:Providers:Gemini:ModelId"]
         };
         db.EditJobs.Add(job);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

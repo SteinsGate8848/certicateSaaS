@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FSH.Modules.Certificates.Contracts;
 
 namespace FSH.Modules.Certificates.Domain;
@@ -14,6 +15,12 @@ public sealed class CertificateEditJob
     public string BaseScene { get; init; } = default!;
     public string Provider { get; init; } = default!;
     public string ModelId { get; init; } = default!;
+    public Guid? RequestedBy { get; init; }
+    public string? ImageModel { get; init; }
+    public string? VisionModel { get; init; }
+    public string? ReferenceStyle { get; set; }
+    public bool ImageAttempted { get; set; }
+    public Guid? BackgroundFileId { get; set; }
     public string PromptVersion { get; init; } = default!;
     public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
     public string Status { get; set; } = "queued";
@@ -27,6 +34,17 @@ public sealed class CertificateEditJob
     public string? ActualModel { get; set; }
     public string? ProviderRequestId { get; set; }
     public string? TokenUsage { get; set; }
+
+    /// <summary>Records the model, request ID and token counts for one completed generation step. Provider replies and image bytes are excluded.</summary>
+    public void RecordGenerationCall(string step, string? model, string? requestId, string? usage)
+    {
+        var calls = TokenUsage is null ? new JsonObject() : JsonNode.Parse(TokenUsage)!.AsObject();
+        calls[step] = new JsonObject
+        {
+            ["model"] = model, ["requestId"] = requestId, ["usage"] = usage is null ? null : JsonNode.Parse(usage)
+        };
+        TokenUsage = calls.ToJsonString();
+    }
 
     /// <summary>Builds a polling reference from the persisted job status.</summary>
     /// <returns>The job ID, kind and status, with a 1500 ms polling interval for pending work and zero for a terminal job.</returns>

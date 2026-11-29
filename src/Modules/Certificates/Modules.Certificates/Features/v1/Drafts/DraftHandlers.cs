@@ -78,7 +78,7 @@ public sealed class SaveDraftHandler(CertificatesDbContext db, DraftAssetAccess 
         if (edit.CandidateId.HasValue)
         {
             string? result = await db.EditJobs.Where(x => x.CandidateId == edit.CandidateId && x.DraftId == draft.Id
-                && x.BaseRevision == draft.Revision && x.Status == "succeeded").Select(x => x.ResultJson)
+                && x.BaseRevision == draft.Revision && (x.Status == "succeeded" || x.Status == "partiallySucceeded")).Select(x => x.ResultJson)
                 .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
             if (result is null || edit.Scene.ValueKind != JsonValueKind.Object ||
                 !JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(result).GetProperty("scene"), edit.Scene))
@@ -88,7 +88,7 @@ public sealed class SaveDraftHandler(CertificatesDbContext db, DraftAssetAccess 
         }
 
         SceneRules.Validate(edit.Scene);
-        SceneRules.ValidateTransition(draft.ToDto().Scene, edit.Scene);
+        SceneRules.ValidateTransition(draft.ToDto().Scene, edit.Scene, allowNewBackground: edit.CandidateId.HasValue);
         await assets.ValidateSceneAsync(draft.Id, edit.Scene, cancellationToken).ConfigureAwait(false);
         draft.Save(edit.Scene);
         try

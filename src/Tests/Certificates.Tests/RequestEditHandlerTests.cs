@@ -47,7 +47,8 @@ public sealed class RequestEditHandlerTests
             ["CertificateAI:Text:Providers:DeepSeek:ModelId"] = "fixture",
             ["CertificateAI:Text:MonthlyFreeEdits"] = "1"
         }).Build();
-        var handler = new RequestEditHandler(db, user, config, Substitute.For<IJobService>(), NullLogger<RequestEditHandler>.Instance);
+        var handler = new RequestEditHandler(db, user, config, Substitute.For<IJobService>(), NullLogger<RequestEditHandler>.Instance,
+            new FSH.Modules.Certificates.Features.v1.Drafts.DraftAssetAccess(Substitute.For<Mediator.IMediator>(), db));
         var command = new RequestEditCommand(draft.Id, "first", new ReviseRequest(1, "revise", "Which heading?", [], []));
         const string key = "DEEPSEEK_API_KEY";
         string? original = Environment.GetEnvironmentVariable(key);
