@@ -58,6 +58,7 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
+  <data name="BATCH_NOT_FOUND" xml:space="preserve"><value>The certificate batch was not found.</value></data>
   <data name="DRAFT_NOT_FOUND" xml:space="preserve"><value>The draft was not found.</value></data>
   <data name="JOB_NOT_FOUND" xml:space="preserve"><value>The edit job was not found.</value></data>
   <data name="DRAFT_REVISION_CONFLICT" xml:space="preserve"><value>Reload the latest draft before applying this change.</value></data>

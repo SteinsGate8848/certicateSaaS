@@ -104,6 +104,18 @@ public sealed class CertificatesModule : IModule
         group.MapGet("/template-versions/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new ReadVersionQuery(id), ct)).WithName("ReadCertificateVersion").RequirePermission(CertificatePermissions.View);
 
+        // B1 starts a batch at the selected version; B2 restores the same batch after navigation or refresh.
+        group.MapPost("/batches", async (CreateBatchRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var command = new CreateBatchCommand(body, http.Request.Headers["Idempotency-Key"].ToString());
+            BatchDto batch = await mediator.Send(command, ct).ConfigureAwait(false);
+            return TypedResults.Created($"/api/v1/certificates/batches/{batch.BatchId}", batch);
+        }).WithName("CreateCertificateBatch").WithSummary("Start a batch from a published template version")
+            .RequirePermission(CertificatePermissions.Design);
+        group.MapGet("/batches/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new GetBatchQuery(id), ct)).WithName("GetCertificateBatch").WithSummary("Read batch preparation progress")
+            .RequirePermission(CertificatePermissions.View);
+
         var recurring = endpoints.ServiceProvider.GetService<IRecurringJobManager>();
         recurring?.AddOrUpdate<EditWorker>("certificates-recover-edits", worker => worker.RecoverAsync(CancellationToken.None),
             Cron.Minutely(), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });

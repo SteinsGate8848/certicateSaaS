@@ -15,6 +15,7 @@ public sealed class CertificatesDbContext(
     : BaseDbContext(tenant, options, settings, environment)
 {
     public DbSet<CertificateTemplateVersion> TemplateVersions => Set<CertificateTemplateVersion>();
+    public DbSet<CertificateBatch> Batches => Set<CertificateBatch>();
     public DbSet<CertificateDraft> Drafts => Set<CertificateDraft>();
     public DbSet<CertificateEditJob> EditJobs => Set<CertificateEditJob>();
 
@@ -45,6 +46,15 @@ public sealed class CertificatesDbContext(
         version.Property(x => x.Scene).HasColumnType("jsonb");
         version.HasIndex("TenantId", nameof(CertificateTemplateVersion.TemplateId), nameof(CertificateTemplateVersion.VersionNumber)).IsUnique();
         version.HasIndex("TenantId", nameof(CertificateTemplateVersion.IdempotencyKey)).IsUnique();
+
+        var batch = modelBuilder.Entity<CertificateBatch>();
+        batch.Property<string>("TenantId").HasMaxLength(64);
+        batch.Property(x => x.Name).HasMaxLength(160);
+        batch.Property(x => x.IdempotencyKey).HasMaxLength(128);
+        batch.Property(x => x.Status).HasMaxLength(32);
+        batch.HasIndex("TenantId", nameof(CertificateBatch.IdempotencyKey)).IsUnique();
+        batch.HasOne<CertificateTemplateVersion>().WithMany()
+            .HasForeignKey(x => x.TemplateVersionId).OnDelete(DeleteBehavior.Restrict);
 
         var job = modelBuilder.Entity<CertificateEditJob>();
         job.Property<string>("TenantId").HasMaxLength(64);
