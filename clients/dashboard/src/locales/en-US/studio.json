@@ -1,0 +1,23 @@
+{
+  "title": "Certificate studio",
+  "create": "Create draft",
+  "load.unavailable": "This draft is unavailable in your workspace. Open another draft or create one here.",
+  "paper.format": "Paper format",
+  "paper.a4Landscape": "A4 landscape ({{widthMm}} × {{heightMm}} mm)",
+  "paper.a4Portrait": "A4 portrait ({{widthMm}} × {{heightMm}} mm)",
+  "paper.letterLandscape": "US Letter landscape ({{widthMm}} × {{heightMm}} mm)",
+  "paper.letterPortrait": "US Letter portrait ({{widthMm}} × {{heightMm}} mm)",
+  "resume": "Resume last draft",
+  "draft": "Certificate draft",
+  "denied": "Certificate design permission is required.",
+  "loading": "Loading…",
+  "load.error": "Could not open the draft.",
+  "initializing": "Preparing the sample certificate and its private signature…",
+  "image.error": "Image unavailable",
+  "image.unavailable": "The signature is not available yet.",
+  "canvas": "Canvas",
+  "overflow": "Text exceeds the available space.",
+  "revision": "Revision {{number}}",
+  "saved": "Saved",
+  "retry": "Retry"
+}
