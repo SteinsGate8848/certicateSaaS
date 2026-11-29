@@ -72,4 +72,9 @@
   <data name="AI_PROVIDER_FAILED" xml:space="preserve"><value>The text provider could not complete this edit.</value></data>
   <data name="TEMPLATE_NOT_FOUND" xml:space="preserve"><value>The template version was not found.</value></data>
   <data name="TEMPLATE_VERSION_CONFLICT" xml:space="preserve"><value>A newer version has been published. Reload the template before publishing.</value></data>
+  <data name="IMPORT_NOT_FOUND" xml:space="preserve"><value>The current roster was not found.</value></data>
+  <data name="BATCH_IMPORT_LOCKED" xml:space="preserve"><value>This batch has a locked order or issued certificates.</value></data>
+  <data name="DATA_REVISION_CONFLICT" xml:space="preserve"><value>The roster changed. Refresh the batch and try again.</value></data>
+  <data name="IMPORT_IN_PROGRESS" xml:space="preserve"><value>A roster import is already running for this batch.</value></data>
+  <data name="INVALID_CSV_ASSET" xml:space="preserve"><value>Select a finalized private CSV belonging to this batch.</value></data>
 </root>

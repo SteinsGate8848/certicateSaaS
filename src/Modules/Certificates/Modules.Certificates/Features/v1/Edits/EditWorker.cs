@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Security.Claims;
 using FSH.Framework.Core.Context;
 using FSH.Framework.Shared.Constants;
-using Finbuckle.MultiTenant;
 using Finbuckle.MultiTenant.Abstractions;
 using FSH.Framework.Jobs.Services;
 using FSH.Framework.Shared.Multitenancy;
@@ -17,7 +16,7 @@ namespace FSH.Modules.Certificates.Features.v1.Edits;
 
 public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<AppTenantInfo> tenants, IJobService queue, ILogger<EditWorker> logger)
 {
-    /// <summary>Scans tenants for queued jobs and expired leases, then enqueues up to 100 eligible jobs per tenant.</summary>
+    /// <summary>Scans for queued jobs or expired leases and enqueues up to 100 edits and 100 imports per tenant.</summary>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>Completes after scheduling this recovery pass. Each execution must still claim the job.</returns>
     public async Task RecoverAsync(CancellationToken cancellationToken = default)
@@ -26,18 +25,25 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
         {
             // Resolve the DbContext only after restoring this tenant (including its database connection).
             using var scope = scopes.CreateScope();
-            var db = ResolveDatabase(scope, tenant);
+            var db = CertificatesDbContext.ResolveDatabase(scope, tenant);
             DateTime now = DateTime.UtcNow;
             List<Guid> pending;
+            List<Guid> imports;
             try
             {
+                imports = await db.Imports.Where(x => x.Status == "queued" || (x.Status == "running" && x.LeaseUntilUtc <= now))
+                    .OrderBy(x => x.Id).Take(100).Select(x => x.JobId).ToListAsync(cancellationToken).ConfigureAwait(false);
                 pending = await db.EditJobs.Where(x => x.Status == "queued" || (x.Status == "running" && x.LeaseUntilUtc <= now))
                     .OrderBy(x => x.CreatedUtc).Take(100).Select(x => x.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (System.Data.Common.DbException error)
             {
-                logger.LogError(error, "Could not recover certificate edits for tenant {TenantId}", tenant.Id);
+                logger.LogError(error, "Could not recover certificate jobs for tenant {TenantId}", tenant.Id);
                 continue;
+            }
+            foreach (Guid import in imports)
+            {
+                queue.Enqueue<Batches.ImportWorker>(worker => worker.RunAsync(tenant.Id, import, CancellationToken.None));
             }
             foreach (Guid jobId in pending)
             {
@@ -59,7 +65,7 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
             return;
         }
         using var scope = scopes.CreateScope();
-        var db = ResolveDatabase(scope, tenant);
+        var db = CertificatesDbContext.ResolveDatabase(scope, tenant);
         DateTime now = DateTime.UtcNow;
         Guid lease = Guid.NewGuid();
         int claimed = await db.EditJobs.Where(x => x.Id == jobId &&
@@ -123,16 +129,6 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
         {
             logger.LogInformation("Certificate edit {JobId} finished {JobStatus} using {ModelId} after {Attempts} text calls", job.Id, job.Status, job.ModelId, job.Attempts);
         }
-    }
-
-    /// <summary>Installs the tenant in a fresh scope before resolving its database context.</summary>
-    /// <param name="scope">Worker-owned scope that controls the context lifetime.</param>
-    /// <param name="tenant">Tenant whose data the job may access.</param>
-    /// <returns>The certificate database context bound to that tenant.</returns>
-    private static CertificatesDbContext ResolveDatabase(IServiceScope scope, AppTenantInfo tenant)
-    {
-        scope.ServiceProvider.GetRequiredService<IMultiTenantContextSetter>().MultiTenantContext = new MultiTenantContext<AppTenantInfo>(tenant);
-        return scope.ServiceProvider.GetRequiredService<CertificatesDbContext>();
     }
 
     /// <summary>Builds a review result from the saved inputs and resumes from a checkpointed provider reply when available.</summary>

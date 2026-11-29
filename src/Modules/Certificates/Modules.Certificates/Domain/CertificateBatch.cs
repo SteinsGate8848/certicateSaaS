@@ -21,6 +21,36 @@ public sealed class CertificateBatch
     public Guid? LatestExportOrderId { get; internal set; }
     public Guid[] ActiveJobIds { get; internal set; } = [];
 
+    public Guid? LockedOrderId { get; internal set; }
+    public bool HasIssuedCertificates { get; internal set; }
+
+    /// <summary>Checks the upload's baseline and protects rows bound to a locked order or an issued certificate.</summary>
+    internal void RequireReplaceable(int expectedRevision)
+    {
+        if (LockedOrderId.HasValue || HasIssuedCertificates)
+        {
+            throw new Features.v1.StudioException(409, "BATCH_IMPORT_LOCKED");
+        }
+        if (DataRevision != expectedRevision)
+        {
+            throw new Features.v1.StudioException(409, "DATA_REVISION_CONFLICT", revision: DataRevision);
+        }
+    }
+
+    /// <summary>Publishes a completed parse and detaches earlier validation, preview and unpaid order results in the same transaction.</summary>
+    internal void ApplyImport(CertificateImport import)
+    {
+        RequireReplaceable(import.ExpectedDataRevision);
+        ImportId = import.Id;
+        DataRevision++;
+        ValidationId = null;
+        PreviewId = null;
+        OrderId = null;
+        LatestExportJobId = null;
+        LatestExportOrderId = null;
+        Status = "preparing";
+    }
+
     /// <summary>Returns the original B1 receipt from immutable fields, including when a client replays creation after progress changes.</summary>
     public BatchDto CreationReceipt()
     {

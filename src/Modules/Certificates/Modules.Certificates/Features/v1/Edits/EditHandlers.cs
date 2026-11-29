@@ -126,7 +126,7 @@ public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser cu
 
 public sealed class GetJobHandler(CertificatesDbContext db) : IQueryHandler<GetJobQuery, JobDto>
 {
-    /// <summary>Reads a persisted edit job for the current tenant.</summary>
+    /// <summary>Reads an edit or CSV import job for the current tenant without loading private roster values.</summary>
     /// <param name="query">Job ID returned when the edit was accepted.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>The current polling snapshot, including a result or error when available.</returns>
@@ -135,6 +135,25 @@ public sealed class GetJobHandler(CertificatesDbContext db) : IQueryHandler<GetJ
     {
         ArgumentNullException.ThrowIfNull(query);
         var job = await db.EditJobs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == query.JobId, cancellationToken).ConfigureAwait(false);
-        return job?.ToDto() ?? throw new StudioException(404, "JOB_NOT_FOUND");
+        if (job is not null)
+        {
+            return job.ToDto();
+        }
+        var import = await db.Imports.Where(x => x.JobId == query.JobId)
+            .Select(x => new { x.Id, x.JobId, x.Status, x.ExpectedDataRevision, x.RecordCount, x.ErrorCode })
+            .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? throw new StudioException(404, "JOB_NOT_FOUND");
+        bool pending = import.Status is "queued" or "running";
+        JsonElement? result = import.Status == "succeeded" ? JsonSerializer.SerializeToElement(new
+        {
+            importId = import.Id, dataRevision = import.ExpectedDataRevision + 1, recordCount = import.RecordCount
+        }) : null;
+        JobError? error = import.ErrorCode switch
+        {
+            null => null,
+            "CSV_UNREADABLE" => new(import.ErrorCode, "Use a UTF-8 CSV file.", false),
+            "CSV_DOWNLOAD_FAILED" => new(import.ErrorCode, "The uploaded file could not be read. Try again.", true),
+            _ => new(import.ErrorCode, "Refresh the batch before replacing the roster.", false)
+        };
+        return new JobDto(import.JobId, "import", import.Status, pending ? 1500 : 0, new JobProgress(1, pending ? 0 : 1), result, error);
     }
 }

@@ -8,6 +8,8 @@ using FSH.Modules.Certificates.Contracts;
 using FSH.Modules.Certificates.Contracts.Authorization;
 using FSH.Modules.Certificates.Data;
 using FSH.Modules.Certificates.Endpoints;
+using FSH.Modules.Auditing.Contracts;
+using FSH.Modules.Certificates.Features.v1.Batches;
 using FSH.Modules.Certificates.Features.v1.Drafts;
 using FSH.Modules.Certificates.Features.v1.Edits;
 using Hangfire;
@@ -35,6 +37,10 @@ public sealed class CertificatesModule : IModule
         builder.Services.AddScoped<IDbInitializer, CertificatesDbInitializer>();
         builder.Services.AddScoped<IFileAccessPolicy, DraftFilePolicy>();
         builder.Services.AddScoped<DraftAssetAccess>();
+        builder.Services.AddScoped<IFileAccessPolicy, BatchFilePolicy>();
+        builder.Services.AddScoped<ImportWorker>();
+        builder.Services.AddHttpClient("CertificateRoster").RemoveAllLoggers()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         builder.Services.AddScoped<EditWorker>();
         builder.Services.AddScoped<TemplateGenerator>();
 #pragma warning disable S1075
@@ -88,7 +94,7 @@ public sealed class CertificatesModule : IModule
             return TypedResults.Accepted($"/api/v1/certificates/jobs/{job.JobId}", job);
         }).WithName("RequestCertificateEdit").RequirePermission(CertificatePermissions.Design);
 
-        // J1 returns the job snapshot. Applying a successful proposal requires a separate D3 request.
+        // J1 polls both edit and import jobs. A successful edit proposal still needs a separate D3 request.
         group.MapGet("/jobs/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new GetJobQuery(id), ct)).WithName("GetCertificateJob").RequirePermission(CertificatePermissions.View);
 
@@ -115,6 +121,19 @@ public sealed class CertificatesModule : IModule
         group.MapGet("/batches/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new GetBatchQuery(id), ct)).WithName("GetCertificateBatch").WithSummary("Read batch preparation progress")
             .RequirePermission(CertificatePermissions.View);
+
+        group.MapGet("/batches", (int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new ListBatchesQuery(pageNumber ?? 1, pageSize ?? 20), ct)).WithName("ListCertificateBatches")
+            .RequirePermission(CertificatePermissions.View);
+        group.MapPost("/batches/{id:guid}/imports", async (Guid id, ImportRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var command = new StartImportCommand(id, body, http.Request.Headers["Idempotency-Key"].ToString());
+            var job = await mediator.Send(command, ct).ConfigureAwait(false);
+            return TypedResults.Accepted($"/api/v1/certificates/jobs/{job.JobId}", job);
+        }).WithName("ImportCertificateRoster").RequirePermission(CertificatePermissions.Design);
+        group.MapGet("/batches/{id:guid}/imports/{importId:guid}", (Guid id, Guid importId, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new GetImportQuery(id, importId), ct)).WithName("GetCertificateImport")
+            .RequirePermission(CertificatePermissions.View).NoAuditBody();
 
         var recurring = endpoints.ServiceProvider.GetService<IRecurringJobManager>();
         recurring?.AddOrUpdate<EditWorker>("certificates-recover-edits", worker => worker.RecoverAsync(CancellationToken.None),

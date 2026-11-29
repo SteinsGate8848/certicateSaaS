@@ -78,7 +78,8 @@ public sealed class RequestUploadUrlCommandValidator : AbstractValidator<Request
     public RequestUploadUrlCommandValidator(IConfiguration configuration)
     {
         When(x => string.Equals(x.OwnerType, DraftFilePolicy.DraftOwner, StringComparison.OrdinalIgnoreCase)
-            || (x.Category != null && x.Category.StartsWith("certificate-", StringComparison.OrdinalIgnoreCase)), () =>
+            || (x.Category != null && x.Category.StartsWith("certificate-", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(x.Category, Batches.BatchFilePolicy.Category, StringComparison.OrdinalIgnoreCase)), () =>
         {
             RuleFor(x => x.OwnerType).Equal(DraftFilePolicy.DraftOwner);
             RuleFor(x => x.Category).Must(category => category is DraftFilePolicy.Category or "certificate-reference" or "certificate-logo" or "certificate-background");

@@ -1,9 +1,11 @@
+using Finbuckle.MultiTenant;
 using Finbuckle.MultiTenant.Abstractions;
 using FSH.Framework.Persistence.Context;
 using FSH.Framework.Shared.Multitenancy;
 using FSH.Framework.Shared.Persistence;
 using FSH.Modules.Certificates.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 
@@ -15,9 +17,28 @@ public sealed class CertificatesDbContext(
     : BaseDbContext(tenant, options, settings, environment)
 {
     public DbSet<CertificateTemplateVersion> TemplateVersions => Set<CertificateTemplateVersion>();
+    public DbSet<CertificateImport> Imports => Set<CertificateImport>();
     public DbSet<CertificateBatch> Batches => Set<CertificateBatch>();
     public DbSet<CertificateDraft> Drafts => Set<CertificateDraft>();
     public DbSet<CertificateEditJob> EditJobs => Set<CertificateEditJob>();
+
+    /// <summary>Installs the tenant in a fresh scope before resolving its database context.</summary>
+    /// <param name="scope">Worker-owned scope that controls the context lifetime.</param>
+    /// <param name="tenant">Tenant whose data the job may access.</param>
+    /// <returns>The certificate database context bound to that tenant.</returns>
+    internal static CertificatesDbContext ResolveDatabase(IServiceScope scope, AppTenantInfo tenant)
+    {
+        scope.ServiceProvider.GetRequiredService<IMultiTenantContextSetter>().MultiTenantContext = new MultiTenantContext<AppTenantInfo>(tenant);
+        return scope.ServiceProvider.GetRequiredService<CertificatesDbContext>();
+    }
+
+    /// <summary>Locks a tenant-visible batch until the enclosing transaction ends, serializing import admission and publication.</summary>
+    internal async Task<CertificateBatch> LockBatchAsync(Guid id, CancellationToken ct)
+    {
+        string? tenantId = TenantInfo?.Id;
+        return await Batches.FromSqlInterpolated($"""SELECT * FROM certificates."Batches" WHERE "Id" = {id} AND "TenantId" = {tenantId} FOR UPDATE""")
+            .SingleOrDefaultAsync(ct).ConfigureAwait(false) ?? throw new Features.v1.StudioException(404, "BATCH_NOT_FOUND");
+    }
 
     /// <summary>Applies tenant database settings, then disables sensitive EF logging for scene and prompt values.</summary>
     /// <param name="optionsBuilder">EF options for this tenant-scoped context.</param>
@@ -55,6 +76,19 @@ public sealed class CertificatesDbContext(
         batch.HasIndex("TenantId", nameof(CertificateBatch.IdempotencyKey)).IsUnique();
         batch.HasOne<CertificateTemplateVersion>().WithMany()
             .HasForeignKey(x => x.TemplateVersionId).OnDelete(DeleteBehavior.Restrict);
+
+        var import = modelBuilder.Entity<CertificateImport>();
+        import.Property<string>("TenantId").HasMaxLength(64);
+        import.Property(x => x.IdempotencyKey).HasMaxLength(128);
+        import.Property(x => x.Status).HasMaxLength(32);
+        import.Property(x => x.LeaseId).IsConcurrencyToken();
+        import.Property(x => x.RecordsJson).HasColumnType("jsonb");
+        import.Property(x => x.ColumnsJson).HasColumnType("jsonb");
+        import.Property(x => x.SamplesJson).HasColumnType("jsonb");
+        import.HasIndex("TenantId", nameof(CertificateImport.IdempotencyKey)).IsUnique();
+        import.HasIndex(x => x.JobId).IsUnique();
+        import.HasIndex("TenantId", nameof(CertificateImport.Status), nameof(CertificateImport.LeaseUntilUtc));
+        import.HasOne<CertificateBatch>().WithMany().HasForeignKey(x => x.BatchId);
 
         var job = modelBuilder.Entity<CertificateEditJob>();
         job.Property<string>("TenantId").HasMaxLength(64);
