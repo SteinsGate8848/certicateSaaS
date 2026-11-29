@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { FilePlus2 } from "lucide-react";
+import { ChevronRight, FilePlus2, Image as ImageIcon, Layers, ScanText, SlidersHorizontal, Type, Undo2 } from "lucide-react";
 import { useAuth } from "@/auth/use-auth";
-import { createDraft, designPermission, readDraft, saveDraft, type Draft } from "@/api/certificate-studio";
+import { createDraft, designPermission, readDraft, saveDraft, type Draft, type SceneElement } from "@/api/certificate-studio";
 import { Button } from "@/components/ui/button";
 import { useFileUpload } from "@/hooks/use-file-upload";
 import { StudioCanvas } from "./canvas";
+import { Inspector } from "./inspector";
 import { demoSignature, paperPresets, sampleScene } from "./sample";
 import { ApiRequestError } from "@/lib/api-client";
+import { useDraftEditor } from "./use-draft-editor";
+import "./studio.css";
 
 export function StudioPage() {
   const { user, permissionsHydrated } = useAuth();
@@ -135,10 +138,66 @@ function InitializeDraft({ initial, scope }: { initial: Draft; scope: string }) 
     <p role="status">{t("initializing")}</p>
     {error && <div role="alert">{error} <Button variant="outline" onClick={() => { setError(""); setAttempt((n) => n + 1); }}>{t("retry")}</Button></div>}
   </div>;
-  return <section className="space-y-4">
-    <Link to="/studio">{t("title")}</Link>
-    <h1 className="text-xl font-semibold">{t("draft")}</h1>
-    <p role="status">{t("saved")} · {t("revision", { number: draft.revision })}</p>
-    <StudioCanvas scene={draft.scene} scope={scope} />
-  </section>;
+  return <DraftWorkspace initial={draft} scope={scope} />;
+}
+
+function DraftWorkspace({ initial, scope }: { initial: Draft; scope: string }) {
+  const { t } = useTranslation("studio");
+  const editor = useDraftEditor(initial);
+  const [selected, setSelected] = useState<string>();
+  const scene = editor.scene;
+  const element = scene.elements.find((item) => item.id === selected);
+  const readOnly = editor.busy;
+  const blocked = editor.status === "conflict" || editor.status === "failed";
+  function changeElement(next: SceneElement) {
+    if (readOnly || next.locked) return;
+    editor.edit({ ...editor.scene, elements: editor.scene.elements.map((item) => item.id === next.id ? next : item) });
+  }
+  const paper = paperPresets.find(({ widthMm, heightMm }) => widthMm === scene.page.widthMm && heightMm === scene.page.heightMm);
+  return <div className="studio-workspace">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2"><Link className="text-sm text-muted-foreground hover:underline" to="/studio">{t("title")}</Link>
+        <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+        <h1 className="text-lg font-semibold">{t("draft")}</h1></div>
+      <div className="flex items-center gap-3 text-sm">
+        <span role="status" className="tabular-nums">{t(editor.status)} · {t("revision", { number: editor.revision })}</span>
+        <Button variant="outline" size="sm" disabled={!editor.canUndo || readOnly} onClick={editor.undo}><Undo2 />{t("undo")}</Button>
+      </div>
+    </header>
+    {blocked && <div role="alert" className="space-x-2 rounded-md border p-3 text-sm">
+      {editor.status === "conflict" && <p>{t("conflict.detail")}</p>}
+      {editor.error}
+      {editor.status === "failed" && <Button variant="outline" size="sm" onClick={editor.retry}>{t("retry")}</Button>}
+      <Button variant="outline" size="sm" disabled={editor.busy} onClick={() => void editor.replaceFromServer()}>{t("reload")}</Button>
+    </div>}
+    {!blocked && editor.error && <p role="alert">{editor.error}</p>}
+    <div className="studio-panels rounded-xl border bg-card shadow-sm">
+      <section className="studio-preview" aria-label={t("preview")}>
+        <div className="flex items-center justify-between gap-2 border-b px-4 py-3 text-sm">
+          <h2 className="flex items-center gap-2 font-semibold"><ScanText className="size-4" aria-hidden />{t("preview")}</h2>
+          <span className="text-xs tabular-nums text-muted-foreground">{paper ? t(paper.label, paper) : t("paper", scene.page)}</span>
+        </div>
+        <div className="studio-stage"><StudioCanvas scene={scene} selected={selected} changed={[]}
+          readOnly={readOnly} scope={scope} onSelect={setSelected} onMove={(id, boxMm) => {
+            const item = editor.scene.elements.find((part) => part.id === id);
+            if (item) changeElement({ ...item, boxMm });
+          }} /></div>
+      </section>
+      <section className="studio-controls" aria-label={t("properties")}>
+        <div className="studio-layers">
+          <h2 className="studio-panel-heading"><Layers aria-hidden />{t("elements")}</h2>
+          {scene.elements.map((item) => {
+            const Icon = item.kind === "image" ? ImageIcon : item.kind === "field" ? ScanText : Type;
+            return <Button key={item.id} size="sm" className="w-full justify-start"
+              variant={selected === item.id ? "soft" : "ghost"} aria-pressed={selected === item.id}
+              onClick={() => setSelected(selected === item.id ? undefined : item.id)}><Icon aria-hidden />{item.id}</Button>;
+          })}
+        </div>
+        <div className="studio-properties">
+          <h2 className="studio-panel-heading"><SlidersHorizontal aria-hidden />{t("properties")}</h2>
+          <Inspector element={element} page={scene.page} readOnly={readOnly} onChange={changeElement} />
+        </div>
+      </section>
+    </div>
+  </div>;
 }

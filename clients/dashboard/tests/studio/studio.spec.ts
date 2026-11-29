@@ -22,6 +22,8 @@ async function createSample(page: Page) {
   await expect(page.getByText("Saved · Revision 2")).toBeVisible();
   await expect(page.locator("svg image")).toHaveAttribute("href", /signature-read/);
 }
+const layer = (page: Page, name: string) => page.locator("svg g[role=button]").and(page.getByRole("button", { name, exact: true }));
+
 test("all paper presets persist through reload with the sample inside the page", async ({ page }) => {
   for (const [id, width, height] of [
     ["a4-landscape", 297, 210], ["a4-portrait", 210, 297],
@@ -60,6 +62,55 @@ async function savedDraft(page: Page): Promise<Draft> {
   expect(response.status()).toBe(200);
   return response.json();
 }
+test("serializes edits during a slow save, drag undo is one step and image resizing keeps its ratio", async ({ page }) => {
+  await createSample(page);
+  const signature = layer(page, "signature");
+  const before = (await savedDraft(page)).scene.elements[2];
+  const rect = (await signature.boundingBox())!;
+  await page.mouse.move(rect.x + 12, rect.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 50, rect.y + 25, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByText("Saved · Revision 3")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Saved · Revision 4")).toBeVisible();
+  expect((await savedDraft(page)).scene.elements[2]).toEqual(before);
+
+  let unblock!: () => void;
+  const gate = new Promise<void>((resolve) => { unblock = resolve; });
+  await page.route("**/certificates/drafts/*", async (route) => {
+    if (route.request().method() === "PUT") await gate;
+    await route.continue();
+  });
+  await signature.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText(/Saving…/)).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  unblock();
+  await expect(page.getByText("Saved · Revision 6")).toBeVisible();
+  await page.getByLabel("Width (mm)").fill("114");
+  await expect(page.getByText("Saved · Revision 7")).toBeVisible();
+  expect((await savedDraft(page)).scene.elements[2].boxMm).toEqual([122, 151, 114, 36]);
+});
+
+test("renews a broken private URL and preserves local edits through a failed save", async ({ page }) => {
+  let imageReads = 0;
+  await page.route("**/signature-read/*", async (route) => {
+    if (++imageReads === 1) return route.fulfill({ status: 403 });
+    await route.continue();
+  });
+  await createSample(page);
+  await expect.poll(() => imageReads).toBe(2);
+  await page.route("**/certificates/drafts/*", (route) => route.abort("failed"), { times: 1 });
+  await layer(page, "signature").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText("Save failed · Revision 2")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.getByRole("alert").getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Saved · Revision 3")).toBeVisible();
+  expect((await savedDraft(page)).scene.elements[2].boxMm).toEqual([121, 152, 57, 18]);
+});
+
 test("hides the studio and skips draft requests without design permission", async ({ page }) => {
   await page.route("**/identity/permissions", (route) => route.fulfill({ json: [] }));
   const calls: string[] = [];
