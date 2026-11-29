@@ -10,6 +10,9 @@
 	<ItemGroup>
 		<InternalsVisibleTo Include="Certificates.Tests" />
 		<PackageReference Include="CsvHelper" />
+		<PackageReference Include="HarfBuzzSharp" />
+		<PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
+		<EmbeddedResource Include="Fonts/*.ttf" />
 		<ProjectReference Include="..\..\Auditing\Modules.Auditing.Contracts\Modules.Auditing.Contracts.csproj" />
 		<ProjectReference Include="..\..\Identity\Modules.Identity.Contracts\Modules.Identity.Contracts.csproj" />
 		<ProjectReference Include="..\..\..\BuildingBlocks\Persistence\Persistence.csproj" />
