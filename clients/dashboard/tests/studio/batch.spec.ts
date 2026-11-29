@@ -26,11 +26,13 @@ async function importSample(page: Page) {
   await expect(page.getByText("Imported roster · 100 records")).toBeVisible();
 }
 
-test("100 records, editable suggestion, validation counts and ready selection", async ({ page }) => {
+test("100 records, editable suggestion, physical line correction, acknowledgement and ready selection", async ({ page }) => {
   test.setTimeout(70000);
   const validations: Record<string, unknown>[] = [];
+  const patches: Record<string, unknown>[] = [];
   page.on("request", (req) => {
     if (req.url().endsWith("/validations")) validations.push(req.postDataJSON());
+    if (req.method() === "PATCH") patches.push(req.postDataJSON());
   });
   await importSample(page);
   const field = page.getByRole("combobox", { name: "Recipient name" });
@@ -59,6 +61,21 @@ test("100 records, editable suggestion, validation counts and ready selection", 
   await page.getByRole("button", { name: "Excluded · 2" }).click();
   await expect(page.getByRole("cell", { name: "FILTER_NOT_MATCHED" })).toHaveCount(2);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Source line 9 · A · Full Name", exact: true }).click();
+  await expect(page.getByText("Original value · (empty)")).toBeVisible();
+  await page.getByLabel("Corrected value").fill("Corrected Participant");
+  await page.getByRole("button", { name: "Save and revalidate" }).click();
+  await expect(page.getByRole("button", { name: "Ready · 93", exact: true })).toBeVisible();
+  await expect(page.getByText("Selected for export · 0")).toBeVisible();
+  expect(patches[0]).toMatchObject({ expectedDataRevision: 2, changes: [{ rowId: "r8", columnId: "c1", value: "Corrected Participant" }] });
+  await page.getByLabel("Issue severity").selectOption("warning");
+  await page.getByRole("button", { name: "Source line 13 · A · Full Name" }).click();
+  await page.getByRole("button", { name: "Confirm warning and revalidate" }).click();
+  await expect(page.getByRole("button", { name: "Ready · 94", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Needs review · 1", exact: true })).toBeVisible();
+  expect(patches[1]).toMatchObject({ changes: [], acknowledgedIssueIds: ["r12-c1-DUPLICATE_NAME"] });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Ready · 94", exact: true })).toBeVisible();
 });
 
 test("preview is local, rejects invalid quoting, and resumes a private upload across lost import acknowledgement", async ({ page }) => {
@@ -93,6 +110,34 @@ test("preview is local, rejects invalid quoting, and resumes a private upload ac
   await page.getByRole("checkbox", { name: /Replace the roster/ }).check();
   await page.getByRole("button", { name: "Upload and import" }).click();
   await expect(page.getByText("Imported roster · 100 records")).toBeVisible();
+});
+
+test("server conflict preserves edits, and file, mapping and multiline issues lead to the right source", async ({ page }) => {
+  test.setTimeout(50000);
+  await importSample(page);
+  const format = page.getByLabel("CSV date format");
+  await format.selectOption("dd/MM/yyyy");
+  await page.route("**/batches/*/validations", (route) => route.fulfill({ status: 409, json: { code: "DATA_REVISION_CONFLICT", detail: "Revision changed." } }), { times: 1 });
+  await page.getByRole("button", { name: "Confirm rules and validate" }).click();
+  await expect(page.getByText("The batch changed.", { exact: false })).toBeVisible();
+  await expect(format).toHaveValue("dd/MM/yyyy");
+  await page.getByRole("button", { name: "Load server version" }).click();
+  await page.getByRole("button", { name: "Confirm rules and validate" }).click();
+  await page.route("**/batches/*/issues?**", (route) => route.fulfill({ json: {
+    items: [{ issueId: "file", scope: "file", message: "File encoding needs attention.", severity: "error", code: "CSV_UNREADABLE" },
+      { issueId: "mapping", scope: "mapping", message: "Check this mapping.", severity: "error", code: "FIELD_UNMAPPED", fieldKey: "recipientName" },
+      { issueId: "multiline", scope: "cell", message: "Check the source entry.", severity: "error", code: "CELL_FORMAT", rowId: "r15", columnId: "c3",
+        fieldKey: "notes", recordNumber: 15, sourceLineStart: 16, sourceLineEnd: 17, columnLetter: "C", columnHeader: "Notes", rawValue: "First\nSecond" }],
+    pageNumber: 1, pageSize: 20, totalCount: 3, totalPages: 1,
+  } }));
+  await page.getByRole("link", { name: "View validation results" }).click();
+  await page.getByRole("button", { name: "Source line 16–17 · C · Notes" }).click();
+  await expect(page.getByLabel("Corrected value")).toHaveValue("First\nSecond");
+  const fileLink = page.getByRole("link", { name: "Choose a UTF-8 CSV file" });
+  await expect(fileLink).toHaveAttribute("href", /prepare#upload$/);
+  await page.getByRole("link", { name: "Field mapping" }).click();
+  await expect(page).toHaveURL(/prepare#mapping$/);
+  await expect(format).toHaveValue("dd/MM/yyyy");
 });
 
 test("batch viewers can read an existing roster, and the server can restrict replacement", async ({ page, browser }) => {

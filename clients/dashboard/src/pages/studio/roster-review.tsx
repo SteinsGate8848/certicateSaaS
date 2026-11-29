@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
-import { listRows, rowStatuses, type Counts, type Roster, type RowStatus } from "@/api/certificate-batches";
+import { listIssues, listRows, rowStatuses, type Changes, type Counts, type Issue, type Roster, type RowStatus } from "@/api/certificate-batches";
+import { selectStyle } from "./roster-rules";
 
 function Pages({ page, total, change }: { page: number; total: number; change: (page: number) => void }) {
   const { t } = useTranslation("studio");
@@ -15,11 +17,41 @@ function Pages({ page, total, change }: { page: number; total: number; change: (
   </div>;
 }
 
-export function RosterReview({ batchId, scope, validationId, counts, roster, disabled, initialStatus }: {
-  batchId: string; scope: string; validationId: string; counts?: Counts; roster: Roster; disabled: boolean;
-  initialStatus: RowStatus;
+function IssueDetail({ issue, disabled, prepare, onCorrect }: {
+  issue: Issue; disabled: boolean; prepare: string; onCorrect: (changes: Changes) => void;
 }) {
   const { t } = useTranslation("studio");
+  const [value, setValue] = useState(issue.rawValue ?? "");
+  const [open, setOpen] = useState(false);
+  const canSave = !disabled && !!issue.rowId && !!issue.columnId && value !== (issue.rawValue ?? "");
+  const range = issue.sourceLineStart === issue.sourceLineEnd ? issue.sourceLineStart : [issue.sourceLineStart, issue.sourceLineEnd].join("–");
+  return <article className="space-y-2 border-t py-3">
+    <strong>{issue.message}</strong> <span className="text-xs text-muted-foreground">{issue.code}</span>
+    {issue.scope === "cell" ? <>
+      <div><Button variant="link" className="h-auto p-0" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {t("review.location", { line: range, column: issue.columnLetter, header: issue.columnHeader })}</Button></div>
+      {open && <div className="space-y-2 rounded border p-3">
+        <p>{t("review.recordField", { n: issue.recordNumber, field: issue.fieldKey })}</p>
+        <p className="whitespace-pre-wrap">{t("review.original", { value: issue.rawValue || t("review.blank") })}</p>
+        {issue.suggestion && <p>{issue.suggestion}</p>}
+        <label className="grid gap-1">{t("review.newValue")}<textarea className="min-h-16 rounded-md border bg-background p-2" value={value} disabled={disabled} onChange={(e) => setValue(e.target.value)} /></label>
+        <Button disabled={!canSave} onClick={() => {
+          if (issue.rowId && issue.columnId) onCorrect({ changes: [{ rowId: issue.rowId, columnId: issue.columnId, value }], acknowledgedIssueIds: [] });
+        }}>{t("review.save")}</Button>
+        {issue.severity === "warning" && <Button className="ml-2" variant="outline" disabled={disabled}
+          onClick={() => onCorrect({ changes: [], acknowledgedIssueIds: [issue.issueId] })}>{t("review.ack")}</Button>}
+      </div>}
+    </> : <p>{issue.fieldKey} <Link className="underline" to={prepare + (issue.scope === "file" ? "#upload" : "#mapping")}>{t(issue.scope === "file" ? "csv.choose" : "rules.mapping")}</Link></p>}
+  </article>;
+}
+
+export function RosterReview({ batchId, scope, validationId, counts, roster, disabled, canCorrect, initialStatus, onCorrect }: {
+  batchId: string; scope: string; validationId: string; counts?: Counts; roster: Roster; disabled: boolean; canCorrect: boolean;
+  initialStatus: RowStatus; onCorrect: (changes: Changes) => void;
+}) {
+  const { t } = useTranslation("studio");
+  const [severity, setSeverity] = useState<Issue["severity"]>("error");
+  const [issuePage, setIssuePage] = useState(1);
   const [status, setStatus] = useState<RowStatus>(initialStatus);
   const [rowPage, setRowPage] = useState(1);
   const selectKey = scope + ".selection." + validationId;
@@ -28,7 +60,9 @@ export function RosterReview({ batchId, scope, validationId, counts, roster, dis
   const totals = useQueries({ queries: rowStatuses.map((s) => ({
     queryKey: ["batch-count", scope, validationId, s], queryFn: () => listRows(batchId, validationId, s, 1, 1), enabled: !counts,
   })) });
+  const issues = useQuery({ queryKey: ["batch-issues", scope, validationId, severity, issuePage], queryFn: () => listIssues(batchId, validationId, severity, issuePage) });
   const rows = useQuery({ queryKey: ["batch-rows", scope, validationId, status, rowPage], queryFn: () => listRows(batchId, validationId, status, rowPage) });
+  const prepare = "/batches/" + encodeURIComponent(batchId) + "/prepare";
   const ready = counts?.ready ?? totals[0].data?.totalCount;
   const selectedCount = selection.all ? Math.max(0, (ready ?? 0) - selection.ids.length) : selection.ids.length;
   function choose(next: Selection) { setSelection(next); sessionStorage.setItem(selectKey, JSON.stringify(next)); }
@@ -53,5 +87,14 @@ export function RosterReview({ batchId, scope, validationId, counts, roster, dis
             onChange={() => choose({ ...selection, ids: selection.ids.includes(row.rowId) ? selection.ids.filter((id) => id !== row.rowId) : [...selection.ids, row.rowId] })} />} {row.recordNumber}
         </td>{roster.columns.map((c) => <td className="whitespace-pre-wrap p-2" key={c.id}>{row.values[c.id]}</td>)}<td>{row.reasonCodes.join(", ")}</td></tr>)}</tbody></table></div> : <p>{t("review.noRows")}</p>)}
       <Pages page={rowPage} total={rows.data?.totalPages ?? 0} change={setRowPage} />
+    </section>
+    <section className="space-y-3 rounded-lg border bg-card p-5"><h2 className="text-lg font-semibold">{t("review.issues")}</h2>
+      <label>{t("review.severity")} <select className={selectStyle} value={severity} onChange={(e) => { setSeverity(e.target.value as Issue["severity"]); setIssuePage(1); }}>
+        <option value="error">{t("review.errors")}</option><option value="warning">{t("review.warnings")}</option></select></label>
+      {issues.isPending && <p role="status">{t("loading")}</p>}
+      {issues.error && <p role="alert">{issues.error.message} <Button variant="link" onClick={() => void issues.refetch()}>{t("retry")}</Button></p>}
+      {issues.data?.items.map((issue) => <IssueDetail key={issue.issueId} issue={issue} disabled={!canCorrect} prepare={prepare} onCorrect={onCorrect} />)}
+      {issues.data && !issues.data.items.length && <p>{t("review.noIssues")}</p>}
+      <Pages page={issuePage} total={issues.data?.totalPages ?? 0} change={setIssuePage} />
     </section></div>;
 }

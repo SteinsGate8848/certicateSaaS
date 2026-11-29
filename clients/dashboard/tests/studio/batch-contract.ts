@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Batch, Scene } from "../../src/api/certificate-studio.ts";
-import type { BatchJob, Column, Filter, Issue, Roster, Row, Rules } from "../../src/api/certificate-batches.ts";
+import type { BatchJob, Changes, Column, Filter, Issue, Roster, Row, Rules } from "../../src/api/certificate-batches.ts";
 import { columnLetter, csvRecords } from "../../src/pages/studio/roster-csv.ts";
 
 export function emptyBatch(templateVersionId: string, name: string): Batch {
@@ -117,8 +117,7 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
       if (!data) return send({}, 404);
       if (action === "imports" && parts[3] === batch.importId) return send({ ...data.roster, confirmedRules: data.rules, dataRevision: batch.dataRevision, samples: data.rows.slice(0, 5) });
       if (!batch.validationId || url.searchParams.get("validationId") !== batch.validationId) return send({}, 409);
-      if (action !== "rows") return send({}, 404);
-      const items = data.rows.filter((r) => r.status === url.searchParams.get("status"));
+      const items = action === "issues" ? data.issues.filter((i) => i.severity === url.searchParams.get("severity")) : data.rows.filter((r) => r.status === url.searchParams.get("status"));
       const pageNumber = Number(url.searchParams.get("pageNumber"));
       const pageSize = Number(url.searchParams.get("pageSize"));
       return send({ items: items.slice((pageNumber - 1) * pageSize, pageNumber * pageSize), pageNumber, pageSize, totalCount: items.length,
@@ -135,6 +134,20 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
     const input = JSON.parse(raw);
     if (input.expectedDataRevision !== batch.dataRevision || batch.activeJobIds.length) return send({ detail: "Reload the current roster revision." }, 409);
     if (input.importId && input.importId !== batch.importId) return send({}, 409);
+    if (action === "data" && data && req.method === "PATCH") {
+      const patch: Changes = input;
+      for (const edit of patch.changes) {
+        const row = data.rows.find((r) => r.rowId === edit.rowId);
+        if (!row || !(edit.columnId in row.values)) return send({}, 422);
+        row.values[edit.columnId] = edit.value;
+      }
+      for (const id of patch.acknowledgedIssueIds) data.acknowledged.add(id);
+      batch.validationId = null;
+      batch.previewId = null;
+      const result = { importId: batch.importId, dataRevision: ++batch.dataRevision, requiresValidation: true };
+      intents.set(intentKey, { raw, result, status: 200 });
+      return send(result);
+    }
     const common = { jobId: randomUUID(), status: "queued" as const, pollAfterMs: 300 };
     let job: BatchJob;
     let execute: () => void;

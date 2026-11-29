@@ -22,6 +22,7 @@ export type Issue = {
   sourceLineStart?: number | null; sourceLineEnd?: number | null; columnId?: string | null;
   columnLetter?: string | null; columnHeader?: string | null; fieldKey?: string | null; rawValue?: string | null;
 };
+export type Changes = { changes: { rowId: string; columnId: string; value: string }[]; acknowledgedIssueIds: string[] };
 type Baseline = { importId: string; expectedDataRevision: number };
 export type BatchCommand =
   | { action: "imports"; body: { fileAssetId: string; expectedDataRevision: number } }
@@ -47,6 +48,15 @@ export function startBatchJob(id: string, command: BatchCommand, key: string) {
 }
 export function readBatchJob(id: string, signal?: AbortSignal) {
   return apiFetch<BatchJob>(base + "/jobs/" + encodeURIComponent(id), { signal });
+}
+export function correctRoster(id: string, input: Baseline & Changes, key: string) {
+  return apiFetch<{ importId: string; dataRevision: number; requiresValidation: boolean }>(batchPath(id) + "/data", {
+    method: "PATCH", headers: { "Idempotency-Key": key }, body: JSON.stringify(input),
+  });
+}
+export function listIssues(id: string, validationId: string, severity: Issue["severity"], page: number) {
+  const query = new URLSearchParams({ validationId, severity, pageNumber: String(page), pageSize: "20" });
+  return apiFetch<PagedResponse<Issue>>(batchPath(id) + "/issues?" + query);
 }
 export function listRows(id: string, validationId: string, status: RowStatus, page: number, pageSize = 20) {
   const query = new URLSearchParams({ validationId, status, pageNumber: String(page), pageSize: String(pageSize) });

@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useMatch, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/auth/use-auth";
 import { ApiRequestError } from "@/lib/api-client";
-import { designPermission, readBatch, readVersion, viewPermission } from "@/api/certificate-studio";
-import { readBatchJob, readRoster, rowStatuses, startBatchJob, type BatchCommand, type BatchJob, type Rules, type Suggestion, type Validation } from "@/api/certificate-batches";
+import { designPermission, readBatch, readVersion, viewPermission, type Batch } from "@/api/certificate-studio";
+import { correctRoster, readBatchJob, readRoster, rowStatuses, startBatchJob, type BatchCommand, type BatchJob, type Changes, type Rules, type Suggestion, type Validation } from "@/api/certificate-batches";
 import { useStudioSubmit } from "./use-studio-submit";
 import { RosterUpload } from "./roster-upload";
 import { RosterRules } from "./roster-rules";
@@ -55,6 +55,7 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
   const { hash, search } = useLocation();
   const requestedStatus = new URLSearchParams(search).get("status");
   const initialStatus = rowStatuses.find((s) => s === requestedStatus) ?? "ready";
+  const client = useQueryClient();
   const batchKey = ["batch", scope];
   const batch = useQuery({ queryKey: batchKey, queryFn: () => readBatch(id), refetchOnWindowFocus: false });
   const detail = batch.data;
@@ -63,6 +64,8 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
   const roster = useQuery({ queryKey: ["batch-roster", scope, detail?.importId, detail?.dataRevision], enabled: !!detail?.importId,
     queryFn: () => readRoster(id, detail!.importId!) });
   const write = useStudioSubmit<BatchCommand>(scope);
+  type Patch = Changes & { importId: string; expectedDataRevision: number };
+  const correction = useStudioSubmit<Patch>(scope + ".correct");
   const jobSlot = scope + ".job";
   const [localJob, setLocalJob] = useState(() => sessionStorage.getItem(jobSlot));
   const [finished, setFinished] = useState<string[]>([]);
@@ -70,7 +73,7 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
   const [conflict, setConflict] = useState(false);
   const [importLocked, setImportLocked] = useState(false);
   const jobs = [...new Set([localJob, ...(detail?.activeJobIds ?? [])])].filter((job): job is string => !!job && !finished.includes(job));
-  const busy = write.pending || jobs.length > 0 || batch.isFetching;
+  const busy = write.pending || correction.pending || jobs.length > 0 || batch.isFetching;
   const disabled = !canEdit || busy || conflict;
   const locked = importLocked || ["locked", "issued", "exporting", "completed"].includes(detail?.status.toLowerCase() ?? "");
   const importSlot = scope + ".import." + detail?.importId;
@@ -134,6 +137,30 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
     sessionStorage.removeItem(scope + ".source." + job.jobId);
     void batch.refetch();
   }
+  async function save(changes: Changes) {
+    if (!detail?.importId || !rules || disabled) return;
+    const input = { importId: detail.importId, expectedDataRevision: detail.dataRevision, ...changes };
+    await correction.submit(input, async (request, key) => {
+      let result;
+      try { result = await correctRoster(id, request, key); }
+      catch (cause) {
+        handleConflict(cause);
+        throw cause;
+      }
+      if (detail.validationId) sessionStorage.removeItem(scope + ".selection." + detail.validationId);
+      const newSlot = scope + ".import." + result.importId + "." + result.dataRevision;
+      sessionStorage.setItem(newSlot + ".rules", JSON.stringify(rules));
+      sessionStorage.setItem(newSlot + ".submitted", JSON.stringify(rules));
+      client.setQueryData<Batch>(batchKey, (last) => last && { ...last, dataRevision: result.dataRevision, validationId: null, previewId: null });
+      setNotice(t("review.stale"));
+      await write.submit({ action: "validations", body: { importId: result.importId, expectedDataRevision: result.dataRevision, ...rules } }, async (command, validationKey) => {
+        const ref = await startBatchJob(id, command, validationKey);
+        sessionStorage.setItem(scope + ".source." + ref.jobId, newSlot);
+        rememberJob(ref.jobId);
+      });
+      await batch.refetch();
+    });
+  }
   const base = "/batches/" + encodeURIComponent(id);
   const loadErrors = [batch, ...(detail?.importId ? [version, roster] : [])].filter((q) => q.error);
   return <main className="mx-auto w-full max-w-5xl space-y-5">
@@ -146,9 +173,9 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
     {loadErrors.map((q, i) => <p key={i} role="alert">{q.error?.message} <Button variant="link" onClick={() => void q.refetch()}>{t("retry")}</Button></p>)}
     {(!detail && !batch.error || detail?.importId && (roster.isPending || version.isPending)) && <p role="status">{t("loading")}</p>}
     {detail && jobs.map((job) => <JobProgress key={job} id={job} scope={scope} onDone={complete} />)}
-    {write.error && <p role="alert">{write.error}</p>}
+    {(write.error || correction.error) && <p role="alert">{write.error || correction.error}</p>}
     {conflict && <p role="alert">{t("batch.conflict")} <Button variant="outline" onClick={() => void batch.refetch().then((result) => {
-      if (result.isSuccess) { setConflict(false); write.clearError(); }
+      if (result.isSuccess) { setConflict(false); write.clearError(); correction.clearError(); }
     })}>{t("reload")}</Button></p>}
     {notice && <p role="status">{notice}</p>}
     {detail && !review && <RosterUpload key={detail.dataRevision} batch={detail} scope={scope} disabled={disabled} locked={locked}
@@ -165,8 +192,9 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
     </section>}
     {detail && review && !detail.validationId && <p>{t("review.pending")} <Link className="underline" to={base + "/prepare#mapping"}>{t("rules.mapping")}</Link></p>}
     {detail?.validationId && roster.data && review && <>
+      {!rules && <p>{t("review.rulesRequired")} <Link className="underline" to={base + "/prepare#mapping"}>{t("rules.mapping")}</Link></p>}
       <RosterReview key={detail.validationId} scope={scope} batchId={id} roster={roster.data} validationId={detail.validationId}
-        counts={validation?.counts} disabled={disabled} initialStatus={initialStatus} />
+        counts={validation?.counts} disabled={disabled} canCorrect={!disabled && !!rules} initialStatus={initialStatus} onCorrect={(changes) => void save(changes)} />
     </>}
   </main>;
 }
