@@ -25,6 +25,10 @@
     <Project Path="Modules/Catalog/Modules.Catalog.Contracts/Modules.Catalog.Contracts.csproj" />
     <Project Path="Modules/Catalog/Modules.Catalog/Modules.Catalog.csproj" />
   </Folder>
+  <Folder Name="/Modules/Certificates/">
+    <Project Path="Modules/Certificates/Modules.Certificates.Contracts/Modules.Certificates.Contracts.csproj" />
+    <Project Path="Modules/Certificates/Modules.Certificates/Modules.Certificates.csproj" />
+  </Folder>
   <Folder Name="/Modules/Chat/">
     <Project Path="Modules/Chat/Modules.Chat.Contracts/Modules.Chat.Contracts.csproj" />
     <Project Path="Modules/Chat/Modules.Chat/Modules.Chat.csproj" />
@@ -70,6 +74,7 @@
     <Project Path="Tests/Auditing.Tests/Auditing.Tests.csproj" />
     <Project Path="Tests/Billing.Tests/Billing.Tests.csproj" />
     <Project Path="Tests/Catalog.Tests/Catalog.Tests.csproj" />
+    <Project Path="Tests/Certificates.Tests/Certificates.Tests.csproj" />
     <Project Path="Tests/Chat.Tests/Chat.Tests.csproj" />
     <Project Path="Tests/Webhooks.Tests/Webhooks.Tests.csproj" />
     <Project Path="Tests/Files.Tests/Files.Tests.csproj" />

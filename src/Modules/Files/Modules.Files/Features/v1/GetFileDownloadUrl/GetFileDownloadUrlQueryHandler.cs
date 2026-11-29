@@ -22,6 +22,11 @@ public sealed class GetFileDownloadUrlQueryHandler(
     IOptions<FilesOptions> options)
     : IQueryHandler<GetFileDownloadUrlQuery, PresignedDownloadResponse>
 {
+    /// <summary>Authorizes the current tenant's caller through the file owner policy before issuing a download URL.</summary>
+    /// <param name="q">File asset ID and whether to request an inline presentation.</param>
+    /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
+    /// <returns>A URL and its expiry. Policies requiring a clean download also require an available asset and a clean scan.</returns>
+    /// <exception cref="NotFoundException">The asset is absent, inaccessible or fails the policy's download eligibility check.</exception>
     public async ValueTask<PresignedDownloadResponse> Handle(GetFileDownloadUrlQuery q, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(q);
@@ -36,7 +41,8 @@ public sealed class GetFileDownloadUrlQueryHandler(
             ?? throw new NotFoundException("file not found").Localized<FilesResources>("Files.FileNotFound");
 
         var ctx = new FileAccessContext(f.Id, f.OwnerType, f.OwnerId, f.CreatedByUserId, (int)f.Visibility);
-        if (!await policy.CanReadAsync(ctx, userId, cancellationToken).ConfigureAwait(false))
+        if ((policy.RequiresCleanDownload && (f.Status != FileAssetStatus.Available || f.ScanStatus != Domain.ScanStatus.Clean)) ||
+            !await policy.CanReadAsync(ctx, userId, cancellationToken).ConfigureAwait(false))
         {
             throw new NotFoundException("file not found").Localized<FilesResources>("Files.FileNotFound");
         }
