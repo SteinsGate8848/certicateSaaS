@@ -59,7 +59,13 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="DRAFT_NOT_FOUND" xml:space="preserve"><value>The draft was not found.</value></data>
+  <data name="JOB_NOT_FOUND" xml:space="preserve"><value>The edit job was not found.</value></data>
   <data name="DRAFT_REVISION_CONFLICT" xml:space="preserve"><value>Reload the latest draft before applying this change.</value></data>
   <data name="INVALID_SCENE" xml:space="preserve"><value>Check the indicated Scene property.</value></data>
   <data name="INVALID_CANDIDATE" xml:space="preserve"><value>The candidate does not match this draft, revision or content.</value></data>
+  <data name="IDEMPOTENCY_CONFLICT" xml:space="preserve"><value>This key was already used with a different request.</value></data>
+  <data name="AI_NOT_CONFIGURED" xml:space="preserve"><value>Configure the DeepSeek provider, model and API key.</value></data>
+  <data name="INVALID_SELECTION" xml:space="preserve"><value>Select an existing unlocked element.</value></data>
+  <data name="AI_OUTPUT_INVALID" xml:space="preserve"><value>The model returned an invalid edit.</value></data>
+  <data name="AI_PROVIDER_FAILED" xml:space="preserve"><value>The text provider could not complete this edit.</value></data>
 </root>

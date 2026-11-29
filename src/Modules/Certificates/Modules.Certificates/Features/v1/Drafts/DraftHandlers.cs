@@ -79,6 +79,7 @@ public sealed class SaveDraftHandler(CertificatesDbContext db, DraftAssetAccess 
         }
 
         SceneRules.Validate(edit.Scene);
+        SceneRules.ValidateTransition(draft.ToDto().Scene, edit.Scene);
         await assets.ValidateSceneAsync(draft.Id, edit.Scene, cancellationToken).ConfigureAwait(false);
         draft.Save(edit.Scene);
         try

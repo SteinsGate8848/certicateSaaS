@@ -9,6 +9,8 @@ using FSH.Modules.Certificates.Contracts.Authorization;
 using FSH.Modules.Certificates.Data;
 using FSH.Modules.Certificates.Endpoints;
 using FSH.Modules.Certificates.Features.v1.Drafts;
+using FSH.Modules.Certificates.Features.v1.Edits;
+using Hangfire;
 using FSH.Modules.Files.Contracts;
 using Mediator;
 using Microsoft.AspNetCore.Builder;
@@ -23,7 +25,7 @@ namespace FSH.Modules.Certificates;
 
 public sealed class CertificatesModule : IModule
 {
-    /// <summary>Registers draft persistence and file ownership checks during host startup.</summary>
+    /// <summary>Registers draft persistence, file ownership checks, the edit worker and its DeepSeek HTTP client during host startup.</summary>
     /// <param name="builder">Host whose service collection receives the module registrations.</param>
     public void ConfigureServices(IHostApplicationBuilder builder)
     {
@@ -33,10 +35,19 @@ public sealed class CertificatesModule : IModule
         builder.Services.AddScoped<IDbInitializer, CertificatesDbInitializer>();
         builder.Services.AddScoped<IFileAccessPolicy, DraftFilePolicy>();
         builder.Services.AddScoped<DraftAssetAccess>();
+        builder.Services.AddScoped<EditWorker>();
+        builder.Services.AddHttpClient<DeepSeekEditor>(client =>
+        {
+            // This client carries the DeepSeek credential only to the provider's fixed HTTPS origin.
+#pragma warning disable S1075
+            client.BaseAddress = new Uri("https://api.deepseek.com/");
+#pragma warning restore S1075
+            client.Timeout = TimeSpan.FromSeconds(60);
+        });
     }
 
-    /// <summary>Maps the authenticated draft creation, read and save endpoints.</summary>
-    /// <param name="endpoints">Route builder for the API host.</param>
+    /// <summary>Maps the authenticated draft and job endpoints and schedules recovery when a recurring job manager is available.</summary>
+    /// <param name="endpoints">Route builder for the API host. Its service provider supplies the job scheduler.</param>
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -59,5 +70,13 @@ public sealed class CertificatesModule : IModule
         // D3 combines the route ID with the complete scene and expected revision from the body.
         group.MapPut("/drafts/{id:guid}", (Guid id, SaveDraftRequest body, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new SaveDraftCommand(id, body), ct)).WithName("SaveCertificateDraft").RequirePermission(CertificatePermissions.Design);
+
+        // J1 returns the job snapshot. Applying a successful proposal requires a separate D3 request.
+        group.MapGet("/jobs/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new GetJobQuery(id), ct)).WithName("GetCertificateJob").RequirePermission(CertificatePermissions.View);
+
+        var recurring = endpoints.ServiceProvider.GetService<IRecurringJobManager>();
+        recurring?.AddOrUpdate<EditWorker>("certificates-recover-edits", worker => worker.RecoverAsync(CancellationToken.None),
+            Cron.Minutely(), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
     }
 }

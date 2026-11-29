@@ -1,0 +1,107 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using FluentValidation;
+using FSH.Framework.Core.Context;
+using FSH.Framework.Jobs.Services;
+using FSH.Modules.Certificates.Contracts;
+using FSH.Modules.Certificates.Data;
+using FSH.Modules.Certificates.Domain;
+using Mediator;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+
+namespace FSH.Modules.Certificates.Features.v1.Edits;
+
+public sealed class RequestEditCommandValidator : AbstractValidator<RequestEditCommand>
+{
+    /// <summary>Validates the revise request envelope, key and input limits. Element ownership and revision are checked when loading the draft.</summary>
+    public RequestEditCommandValidator()
+    {
+        RuleFor(x => x.IdempotencyKey).NotEmpty().MaximumLength(128);
+        RuleFor(x => x.Edit.Mode).Equal("revise");
+        RuleFor(x => x.Edit.Prompt).NotEmpty().MaximumLength(2000);
+        RuleFor(x => x.Edit.BaseRevision).GreaterThan(0);
+        RuleFor(x => x.Edit.TargetElementIds).NotNull().Must(ids => ids is { Length: <= 200 });
+        RuleFor(x => x.Edit.ReferenceFileIds).NotNull().Empty();
+    }
+}
+
+public sealed class RequestEditHandler(CertificatesDbContext db, ICurrentUser currentUser, IConfiguration config,
+    IJobService queue, ILogger<RequestEditHandler> logger) : ICommandHandler<RequestEditCommand, JobRef>
+{
+    /// <summary>Reserves a tenant-scoped edit job for the saved revision and queues it after commit.</summary>
+    /// <param name="command">Target draft, idempotency key and validated edit request. Identical replays reuse their reservation.</param>
+    /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
+    /// <returns>A polling reference for the original or newly accepted job. The draft is updated only when a candidate is saved.</returns>
+    /// <exception cref="StudioException">The draft is unavailable, the key or revision conflicts, the selection is invalid or the provider is unconfigured.</exception>
+    public async ValueTask<JobRef> Handle(RequestEditCommand command, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        string tenant = currentUser.GetTenant() ?? throw new StudioException(404, "DRAFT_NOT_FOUND");
+        string hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { command.DraftId, command.Edit })));
+
+        // The tenant lock serializes key reservations across API replicas.
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({tenant}, 73191))", cancellationToken).ConfigureAwait(false);
+        var replay = await db.EditJobs.AsNoTracking().SingleOrDefaultAsync(x => x.IdempotencyKey == command.IdempotencyKey, cancellationToken).ConfigureAwait(false);
+        if (replay is not null)
+        {
+            if (replay.RequestHash != hash)
+            {
+                throw new StudioException(409, "IDEMPOTENCY_CONFLICT");
+            }
+            return new JobRef(replay.Id, "aiEdit", "queued", 1500);
+        }
+
+        var draft = await db.Drafts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == command.DraftId, cancellationToken).ConfigureAwait(false)
+            ?? throw new StudioException(404, "DRAFT_NOT_FOUND");
+        if (draft.Revision != command.Edit.BaseRevision)
+        {
+            throw StudioException.Conflict(draft.Revision);
+        }
+        EditProposal.ResolveTargets(draft.ToDto().Scene, command.Edit.TargetElementIds);
+        string? provider = config["CertificateAI:Text:ActiveProvider"];
+        string? model = config["CertificateAI:Text:Providers:DeepSeek:ModelId"];
+        if (provider != "DeepSeek" || string.IsNullOrWhiteSpace(model) || string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY")))
+        {
+            throw new StudioException(503, "AI_NOT_CONFIGURED");
+        }
+        var job = new CertificateEditJob
+        {
+            DraftId = draft.Id, BaseRevision = draft.Revision, BaseScene = draft.Scene,
+            IdempotencyKey = command.IdempotencyKey, RequestHash = hash,
+            RequestJson = JsonSerializer.Serialize(command.Edit), Provider = provider, ModelId = model,
+            PromptVersion = DeepSeekEditor.PromptVersion
+        };
+        db.EditJobs.Add(job);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        // The periodic recovery job also finds this row if the queue is temporarily unavailable.
+        try
+        {
+            queue.Enqueue<EditWorker>(worker => worker.RunAsync(tenant, job.Id, CancellationToken.None));
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            logger.LogWarning(error, "Certificate edit {JobId} persisted for scheduled recovery", job.Id);
+        }
+        return job.ToReference();
+    }
+}
+
+public sealed class GetJobHandler(CertificatesDbContext db) : IQueryHandler<GetJobQuery, JobDto>
+{
+    /// <summary>Reads a persisted edit job for the current tenant.</summary>
+    /// <param name="query">Job ID returned when the edit was accepted.</param>
+    /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
+    /// <returns>The current polling snapshot, including a result or error when available.</returns>
+    /// <exception cref="StudioException">The job is missing or inaccessible in this tenant (HTTP 404).</exception>
+    public async ValueTask<JobDto> Handle(GetJobQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var job = await db.EditJobs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == query.JobId, cancellationToken).ConfigureAwait(false);
+        return job?.ToDto() ?? throw new StudioException(404, "JOB_NOT_FOUND");
+    }
+}

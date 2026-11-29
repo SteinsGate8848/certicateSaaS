@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace FSH.Modules.Certificates.Features.v1.Drafts;
 
@@ -71,6 +72,34 @@ internal static class SceneRules
                 Text(element, "text", path, 4000, allowEmpty: true);
             }
             ValidateStyle(Member(element, "style", path + ".style"), path + ".style");
+        }
+    }
+
+    /// <summary>Compares two structurally valid scenes to protect locked layers and existing field bindings.</summary>
+    /// <param name="previous">Saved scene at the base revision.</param>
+    /// <param name="next">Proposed replacement. A locked layer may be unlocked in a separate save.</param>
+    /// <exception cref="StudioException">A locked layer changed or moved in the layer order, or a retained field element changed its binding.</exception>
+    internal static void ValidateTransition(JsonElement previous, JsonElement next)
+    {
+        var elements = next.GetProperty("elements").EnumerateArray().Select((item, index) => (item, index))
+            .ToDictionary(pair => pair.item.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        foreach (var (before, index) in Items(previous, "elements", 200))
+        {
+            string id = before.GetProperty("id").GetString()!;
+            string path = $"elements.{id}";
+            bool exists = elements.TryGetValue(id, out var after);
+            if (before.GetProperty("locked").GetBoolean())
+            {
+                // Unlocking is a separate save. Changing content in the same request is rejected.
+                Require(exists && after.index == index, path + ".locked");
+                JsonNode unlocked = JsonNode.Parse(before.GetRawText())!;
+                unlocked["locked"] = after.item.GetProperty("locked").GetBoolean();
+                Require(JsonNode.DeepEquals(unlocked, JsonNode.Parse(after.item.GetRawText())), path + ".locked");
+            }
+            if (exists && before.TryGetProperty("fieldKey", out var binding))
+            {
+                Require(after.item.TryGetProperty("fieldKey", out var current) && JsonElement.DeepEquals(binding, current), path + ".fieldKey");
+            }
         }
     }
 
