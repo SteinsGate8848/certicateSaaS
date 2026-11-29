@@ -16,7 +16,7 @@ namespace FSH.Modules.Certificates.Features.v1.Edits;
 
 public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<AppTenantInfo> tenants, IJobService queue, ILogger<EditWorker> logger)
 {
-    /// <summary>Scans for queued jobs or expired leases and enqueues up to 100 edits and 100 imports per tenant.</summary>
+    /// <summary>Scans for queued jobs or expired leases and enqueues up to 100 jobs per kind and tenant, including unfinished roster validations.</summary>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>Completes after scheduling this recovery pass. Each execution must still claim the job.</returns>
     public async Task RecoverAsync(CancellationToken cancellationToken = default)
@@ -29,8 +29,11 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
             DateTime now = DateTime.UtcNow;
             List<Guid> pending;
             List<Guid> imports;
+            List<Guid> validations;
             try
             {
+                validations = await db.RosterOperations.Where(o => o.Kind == "validate" && (o.Status == "queued" || o.Status == "running"))
+                    .OrderBy(o => o.Id).Take(100).Select(o => o.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
                 imports = await db.Imports.Where(x => x.Status == "queued" || (x.Status == "running" && x.LeaseUntilUtc <= now))
                     .OrderBy(x => x.Id).Take(100).Select(x => x.JobId).ToListAsync(cancellationToken).ConfigureAwait(false);
                 pending = await db.EditJobs.Where(x => x.Status == "queued" || (x.Status == "running" && x.LeaseUntilUtc <= now))
@@ -40,6 +43,10 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
             {
                 logger.LogError(error, "Could not recover certificate jobs for tenant {TenantId}", tenant.Id);
                 continue;
+            }
+            foreach (Guid validation in validations)
+            {
+                queue.Enqueue<Batches.RosterValidationWorker>(worker => worker.RunAsync(tenant.Id, validation, CancellationToken.None));
             }
             foreach (Guid import in imports)
             {

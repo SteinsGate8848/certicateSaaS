@@ -1,7 +1,9 @@
+using FSH.Modules.Auditing.Contracts;
+
 namespace FSH.Modules.Certificates.Domain;
 
 /// <summary>One private roster upload, its durable parse job, and the immutable successful parse snapshot.</summary>
-public sealed class CertificateImport
+public sealed class CertificateImport : IAuditExempt
 {
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public Guid JobId { get; init; } = Guid.CreateVersion7();
@@ -15,6 +17,9 @@ public sealed class CertificateImport
     public DateTime? LeaseUntilUtc { get; set; }
     public int RecordCount { get; set; }
     public string? ErrorCode { get; set; }
+    public string? ConfirmedRulesJson { get; set; }
+    public string? OverridesJson { get; set; }
+    public string[] AcknowledgedWarnings { get; set; } = [];
     public string? RecordsJson { get; set; }
     public string? ColumnsJson { get; set; }
     public string? SamplesJson { get; set; }

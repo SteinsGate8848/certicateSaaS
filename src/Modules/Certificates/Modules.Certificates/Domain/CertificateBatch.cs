@@ -51,6 +51,32 @@ public sealed class CertificateBatch
         Status = "preparing";
     }
 
+    /// <summary>Checks that a review write still targets the current import and an idle batch at the caller's revision.</summary>
+    internal void RequireCurrentRoster(Guid importId, int revision)
+    {
+        if (ImportId != importId || DataRevision != revision)
+        {
+            throw new Features.v1.StudioException(409, "DATA_REVISION_CONFLICT", revision: DataRevision);
+        }
+        if (ActiveJobIds.Length > 0)
+        {
+            throw new Features.v1.StudioException(409, "ROSTER_JOB_IN_PROGRESS");
+        }
+    }
+
+    /// <summary>Advances the working data revision and expires preparation artifacts. Locked orders and delivered exports retain their snapshots.</summary>
+    internal void ReviseRoster()
+    {
+        DataRevision++;
+        ValidationId = null;
+        PreviewId = null;
+        bool orderOwnsSnapshot = OrderId.HasValue && (OrderId == LockedOrderId || (HasIssuedCertificates && OrderId == LatestExportOrderId));
+        if (!orderOwnsSnapshot)
+        {
+            OrderId = null;
+        }
+    }
+
     /// <summary>Returns the original B1 receipt from immutable fields, including when a client replays creation after progress changes.</summary>
     public BatchDto CreationReceipt()
     {

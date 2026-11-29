@@ -16,6 +16,8 @@ public sealed record CsvSample(string RowId, int RecordNumber, int SourceLineSta
 public sealed record ColumnMappingSuggestion(string FieldKey, string ColumnId, string Reason);
 public sealed record ImportDto(Guid ImportId, int DataRevision, int RecordCount, CsvColumn[] Columns, CsvSample[] Samples)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RosterRules? ConfirmedRules { get; init; }
     public ColumnMappingSuggestion[] SuggestedMappings { get; } = [];
 }
 

@@ -77,4 +77,10 @@
   <data name="DATA_REVISION_CONFLICT" xml:space="preserve"><value>The roster changed. Refresh the batch and try again.</value></data>
   <data name="IMPORT_IN_PROGRESS" xml:space="preserve"><value>A roster import is already running for this batch.</value></data>
   <data name="INVALID_CSV_ASSET" xml:space="preserve"><value>Select a finalized private CSV belonging to this batch.</value></data>
+  <data name="INVALID_ROSTER_REFERENCE" xml:space="preserve"><value>Select a row and column from the current import.</value></data>
+  <data name="INVALID_ROSTER_MAPPING" xml:space="preserve"><value>Map each template field at most once using the current import.</value></data>
+  <data name="FIELD_UNMAPPED" xml:space="preserve"><value>Map every required field before validating.</value></data>
+  <data name="INVALID_WARNING_ACKNOWLEDGEMENT" xml:space="preserve"><value>Confirm a current warning or correct its cell.</value></data>
+  <data name="ROSTER_JOB_IN_PROGRESS" xml:space="preserve"><value>Wait for the current batch job to finish.</value></data>
+  <data name="VALIDATION_STALE" xml:space="preserve"><value>The validation has expired. Refresh and validate the current data.</value></data>
 </root>

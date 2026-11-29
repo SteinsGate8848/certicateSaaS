@@ -39,6 +39,7 @@ public sealed class CertificatesModule : IModule
         builder.Services.AddScoped<DraftAssetAccess>();
         builder.Services.AddScoped<IFileAccessPolicy, BatchFilePolicy>();
         builder.Services.AddScoped<ImportWorker>();
+        builder.Services.AddScoped<RosterValidationWorker>();
         builder.Services.AddHttpClient("CertificateRoster").RemoveAllLoggers()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         builder.Services.AddScoped<EditWorker>();
@@ -134,6 +135,22 @@ public sealed class CertificatesModule : IModule
         group.MapGet("/batches/{id:guid}/imports/{importId:guid}", (Guid id, Guid importId, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new GetImportQuery(id, importId), ct)).WithName("GetCertificateImport")
             .RequirePermission(CertificatePermissions.View).NoAuditBody();
+
+        group.MapPost("/batches/{id:guid}/validations", async (Guid id, ValidateRosterRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var job = await mediator.Send(new ValidateRosterCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct).ConfigureAwait(false);
+            return TypedResults.Accepted($"/api/v1/certificates/jobs/{job.JobId}", job);
+        }).WithName("ValidateCertificateRoster").RequirePermission(CertificatePermissions.Design).NoAuditBody();
+        group.MapPatch("/batches/{id:guid}/data", (Guid id, CorrectRosterRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new CorrectRosterCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct))
+            .WithName("CorrectCertificateRoster").RequirePermission(CertificatePermissions.Design).NoAuditBody();
+        group.MapGet("/batches/{id:guid}/issues", (Guid id, Guid validationId, string? severity, string? code, string? rowId,
+            int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new ListRosterIssuesQuery(id, validationId, severity, code, rowId, pageNumber ?? 1, pageSize ?? 20), ct))
+            .WithName("ListCertificateRosterIssues").RequirePermission(CertificatePermissions.View).NoAuditBody();
+        group.MapGet("/batches/{id:guid}/rows", (Guid id, Guid validationId, string? status, int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new ListRosterRowsQuery(id, validationId, status, pageNumber ?? 1, pageSize ?? 20), ct))
+            .WithName("ListCertificateRosterRows").RequirePermission(CertificatePermissions.View).NoAuditBody();
 
         var recurring = endpoints.ServiceProvider.GetService<IRecurringJobManager>();
         recurring?.AddOrUpdate<EditWorker>("certificates-recover-edits", worker => worker.RecoverAsync(CancellationToken.None),

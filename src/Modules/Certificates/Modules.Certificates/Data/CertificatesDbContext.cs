@@ -17,6 +17,7 @@ public sealed class CertificatesDbContext(
     : BaseDbContext(tenant, options, settings, environment)
 {
     public DbSet<CertificateTemplateVersion> TemplateVersions => Set<CertificateTemplateVersion>();
+    public DbSet<CertificateRosterOperation> RosterOperations => Set<CertificateRosterOperation>();
     public DbSet<CertificateImport> Imports => Set<CertificateImport>();
     public DbSet<CertificateBatch> Batches => Set<CertificateBatch>();
     public DbSet<CertificateDraft> Drafts => Set<CertificateDraft>();
@@ -82,6 +83,8 @@ public sealed class CertificatesDbContext(
         import.Property(x => x.IdempotencyKey).HasMaxLength(128);
         import.Property(x => x.Status).HasMaxLength(32);
         import.Property(x => x.LeaseId).IsConcurrencyToken();
+        import.Property(x => x.ConfirmedRulesJson).HasColumnType("jsonb");
+        import.Property(x => x.OverridesJson).HasColumnType("jsonb");
         import.Property(x => x.RecordsJson).HasColumnType("jsonb");
         import.Property(x => x.ColumnsJson).HasColumnType("jsonb");
         import.Property(x => x.SamplesJson).HasColumnType("jsonb");
@@ -89,6 +92,18 @@ public sealed class CertificatesDbContext(
         import.HasIndex(x => x.JobId).IsUnique();
         import.HasIndex("TenantId", nameof(CertificateImport.Status), nameof(CertificateImport.LeaseUntilUtc));
         import.HasOne<CertificateBatch>().WithMany().HasForeignKey(x => x.BatchId);
+
+        var review = modelBuilder.Entity<CertificateRosterOperation>();
+        review.Property<string>("TenantId").HasMaxLength(64);
+        review.Property(x => x.Key).HasMaxLength(128);
+        review.HasIndex("TenantId", nameof(CertificateRosterOperation.Key)).IsUnique();
+        review.HasIndex("TenantId", nameof(CertificateRosterOperation.Kind), nameof(CertificateRosterOperation.Status));
+        review.HasOne<CertificateImport>().WithMany().HasForeignKey(x => x.ImportId);
+        review.Property(x => x.RequestJson).HasColumnType("jsonb");
+        review.Property(x => x.ResultJson).HasColumnType("jsonb");
+        review.Property(x => x.IssuesJson).HasColumnType("jsonb");
+        review.Property(x => x.RowGroupsJson).HasColumnType("jsonb");
+        review.Property(x => x.OverridesJson).HasColumnType("jsonb");
 
         var job = modelBuilder.Entity<CertificateEditJob>();
         job.Property<string>("TenantId").HasMaxLength(64);

@@ -252,10 +252,17 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.PrimitiveCollection<string[]>("AcknowledgedWarnings")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
                     b.Property<Guid>("BatchId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("ColumnsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ConfirmedRulesJson")
                         .HasColumnType("jsonb");
 
                     b.Property<string>("ErrorCode")
@@ -281,6 +288,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
 
                     b.Property<DateTime?>("LeaseUntilUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("OverridesJson")
+                        .HasColumnType("jsonb");
 
                     b.Property<int>("RecordCount")
                         .HasColumnType("integer");
@@ -322,6 +332,82 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.HasIndex("TenantId", "Status", "LeaseUntilUtc");
 
                     b.ToTable("Imports", "certificates");
+
+                    b.HasAnnotation("Finbuckle:MultiTenant", true);
+                });
+
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateRosterOperation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<int>("ExpectedRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ImportId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("IssuesJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("OverridesJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RequestJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int?>("ResultRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RowGroupsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ImportId");
+
+                    b.HasIndex("TenantId", "Key")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "Kind", "Status");
+
+                    b.ToTable("RosterOperations", "certificates");
 
                     b.HasAnnotation("Finbuckle:MultiTenant", true);
                 });
@@ -404,6 +490,15 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.HasOne("FSH.Modules.Certificates.Domain.CertificateBatch", null)
                         .WithMany()
                         .HasForeignKey("BatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateRosterOperation", b =>
+                {
+                    b.HasOne("FSH.Modules.Certificates.Domain.CertificateImport", null)
+                        .WithMany()
+                        .HasForeignKey("ImportId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

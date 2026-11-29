@@ -62,10 +62,24 @@ public sealed class BatchQueries(CertificatesDbContext db) : IQueryHandler<ListB
         var row = await (from batch in db.Batches
                          join import in db.Imports on batch.ImportId equals import.Id
                          where batch.Id == query.BatchId && import.Id == query.ImportId && import.BatchId == batch.Id
-                         select new { import.Id, batch.DataRevision, import.RecordCount, import.ColumnsJson, import.SamplesJson })
+                         select new { import.Id, batch.DataRevision, import.RecordCount, import.ColumnsJson, import.SamplesJson, import.ConfirmedRulesJson, import.OverridesJson })
             .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? throw new StudioException(404, "IMPORT_NOT_FOUND");
-        return new ImportDto(row.Id, row.DataRevision, row.RecordCount, JsonSerializer.Deserialize<CsvColumn[]>(row.ColumnsJson!)!,
-            JsonSerializer.Deserialize<CsvSample[]>(row.SamplesJson!)!);
+        var samples = JsonSerializer.Deserialize<CsvSample[]>(row.SamplesJson!)!;
+        var overrides = RosterReview.Overrides(row.OverridesJson);
+        foreach (var sample in samples)
+        {
+            if (overrides.TryGetValue(sample.RowId, out var edits))
+            {
+                foreach (var (column, value) in edits)
+                {
+                    sample.Values[column] = value;
+                }
+            }
+        }
+        return new ImportDto(row.Id, row.DataRevision, row.RecordCount, JsonSerializer.Deserialize<CsvColumn[]>(row.ColumnsJson!)!, samples)
+        {
+            ConfirmedRules = row.ConfirmedRulesJson is null ? null : JsonSerializer.Deserialize<RosterRules>(row.ConfirmedRulesJson, RosterReview.Json)
+        };
     }
 }
 
@@ -98,7 +112,7 @@ public sealed class StartImportHandler(CertificatesDbContext db, ICurrentUser ac
 
         var batch = await db.LockBatchAsync(command.BatchId, cancellationToken).ConfigureAwait(false);
         batch.RequireReplaceable(request.ExpectedDataRevision);
-        if (await db.Imports.AnyAsync(x => x.BatchId == batch.Id && (x.Status == "queued" || x.Status == "running"), cancellationToken).ConfigureAwait(false))
+        if (batch.ActiveJobIds.Length > 0)
         {
             throw new StudioException(409, "IMPORT_IN_PROGRESS");
         }

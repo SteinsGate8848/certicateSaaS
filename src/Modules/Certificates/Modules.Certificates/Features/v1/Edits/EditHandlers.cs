@@ -141,7 +141,22 @@ public sealed class GetJobHandler(CertificatesDbContext db) : IQueryHandler<GetJ
         }
         var import = await db.Imports.Where(x => x.JobId == query.JobId)
             .Select(x => new { x.Id, x.JobId, x.Status, x.ExpectedDataRevision, x.RecordCount, x.ErrorCode })
-            .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false) ?? throw new StudioException(404, "JOB_NOT_FOUND");
+            .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (import is null)
+        {
+            var validation = await db.RosterOperations.Where(o => o.Kind == "validate" && o.Id == query.JobId)
+                .Select(o => new { o.Id, o.Status, o.ResultJson, o.ErrorCode }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false)
+                ?? throw new StudioException(404, "JOB_NOT_FOUND");
+            bool inProgress = validation.Status is "running" or "queued";
+            return new JobDto(validation.Id, "validate", validation.Status, inProgress ? 1000 : 0, new JobProgress(1, inProgress ? 0 : 1),
+                validation.ResultJson is null ? null : JsonSerializer.Deserialize<JsonElement>(validation.ResultJson),
+                validation.ErrorCode switch
+                {
+                    null => null,
+                    "TEXT_LAYOUT_UNAVAILABLE" => new JobError(validation.ErrorCode, "The text layout service is unavailable. Try again later.", true),
+                    _ => new JobError(validation.ErrorCode, "Review the roster and confirmed rules before retrying.", false)
+                });
+        }
         bool pending = import.Status is "queued" or "running";
         JsonElement? result = import.Status == "succeeded" ? JsonSerializer.SerializeToElement(new
         {
