@@ -10,22 +10,29 @@ namespace FSH.Modules.Certificates.Features.v1.Drafts;
 
 public sealed class CreateDraftCommandValidator : AbstractValidator<CreateDraftCommand>
 {
-    /// <summary>Requires the optional source template version to be null for blank-draft creation.</summary>
+    /// <summary>Rejects an empty source ID. A missing source requests a blank draft.</summary>
     public CreateDraftCommandValidator()
     {
-        RuleFor(request => request.FromTemplateVersionId).Null();
+        RuleFor(request => request.FromTemplateVersionId).NotEqual(Guid.Empty);
     }
 }
 
 public sealed class CreateDraftHandler(CertificatesDbContext db) : ICommandHandler<CreateDraftCommand, DraftDto>
 {
-    /// <summary>Creates and persists a blank draft in the current tenant.</summary>
-    /// <param name="command">Validated creation request with no source template version.</param>
+    /// <summary>Creates a blank draft or an independent copy of a published version in the current tenant.</summary>
+    /// <param name="command">Optional source version in the current tenant.</param>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
-    /// <returns>The new draft ID, revision 1 and an empty A4 landscape scene.</returns>
+    /// <returns>The new draft ID, revision 1 and the copied or empty scene.</returns>
     public async ValueTask<DraftDto> Handle(CreateDraftCommand command, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(command);
         var draft = new CertificateDraft();
+        if (command.FromTemplateVersionId is Guid source)
+        {
+            var version = await db.TemplateVersions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == source, cancellationToken).ConfigureAwait(false)
+                ?? throw new StudioException(404, "TEMPLATE_NOT_FOUND");
+            draft = CertificateDraft.FromVersion(version);
+        }
         db.Drafts.Add(draft);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return draft.ToDto();

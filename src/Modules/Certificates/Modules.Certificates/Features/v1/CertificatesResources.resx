@@ -69,4 +69,6 @@
   <data name="INVALID_SELECTION" xml:space="preserve"><value>Select an existing unlocked element.</value></data>
   <data name="AI_OUTPUT_INVALID" xml:space="preserve"><value>The model returned an invalid edit.</value></data>
   <data name="AI_PROVIDER_FAILED" xml:space="preserve"><value>The text provider could not complete this edit.</value></data>
+  <data name="TEMPLATE_NOT_FOUND" xml:space="preserve"><value>The template version was not found.</value></data>
+  <data name="TEMPLATE_VERSION_CONFLICT" xml:space="preserve"><value>A newer version has been published. Reload the template before publishing.</value></data>
 </root>

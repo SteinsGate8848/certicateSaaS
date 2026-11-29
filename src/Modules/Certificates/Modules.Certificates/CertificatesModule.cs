@@ -92,6 +92,18 @@ public sealed class CertificatesModule : IModule
         group.MapGet("/jobs/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new GetJobQuery(id), ct)).WithName("GetCertificateJob").RequirePermission(CertificatePermissions.View);
 
+        group.MapPost("/drafts/{id:guid}/publish", async (Guid id, PublishRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var version = await mediator.Send(new PublishTemplateCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct).ConfigureAwait(false);
+            return TypedResults.Created($"/api/v1/certificates/template-versions/{version.TemplateVersionId}", version);
+        }).WithName("PublishCertificateTemplate").RequirePermission(CertificatePermissions.Design);
+        group.MapGet("/templates", (string? search, int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new SearchTemplatesQuery(search, pageNumber ?? 1, pageSize ?? 20), ct)).WithName("SearchCertificateTemplates").RequirePermission(CertificatePermissions.View);
+        group.MapGet("/templates/{id:guid}/versions", (Guid id, int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new ListVersionsQuery(id, pageNumber ?? 1, pageSize ?? 20), ct)).WithName("ListCertificateVersions").RequirePermission(CertificatePermissions.View);
+        group.MapGet("/template-versions/{id:guid}", (Guid id, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new ReadVersionQuery(id), ct)).WithName("ReadCertificateVersion").RequirePermission(CertificatePermissions.View);
+
         var recurring = endpoints.ServiceProvider.GetService<IRecurringJobManager>();
         recurring?.AddOrUpdate<EditWorker>("certificates-recover-edits", worker => worker.RecoverAsync(CancellationToken.None),
             Cron.Minutely(), new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
