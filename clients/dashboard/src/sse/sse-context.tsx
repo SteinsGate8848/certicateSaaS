@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -101,10 +100,6 @@ export function SseProvider({ children }: { children: ReactNode }) {
   const [events, setEvents] = useState<SseEvent[]>([]);
   const [eventCount, setEventCount] = useState(0);
 
-  // We keep the running connection in refs so re-renders don't restart it.
-  const abortRef = useRef<AbortController | null>(null);
-  const stoppedRef = useRef(false);
-
   const appendEvent = useCallback((ev: { type: string; data: string; id?: string }) => {
     const entry: SseEvent = {
       id: ev.id ?? randomId(),
@@ -121,74 +116,52 @@ export function SseProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    stoppedRef.current = false;
+    // Each mount owns its token request, stream and retry. A late token from a previous mount must never start a stream.
+    const controller = new AbortController();
+    const { signal } = controller;
+    let reconnectTimer: number | undefined;
     let backoff = INITIAL_BACKOFF_MS;
 
-    const connect = async () => {
-      // Token lifecycle: the SSE access token is short-lived and single-use — the server
-      // only checks it at /sse/stream handshake time, NOT on every event. Once the stream
-      // is open, its life depends on the transport (network / server), not the token.
-      // When the server or network eventually closes the stream, control returns to this
-      // loop and we call issueSseToken() again below, obtaining a fresh one. The user JWT
-      // used by issueSseToken() refreshes itself on 401 via api-client. So token refresh
-      // during long sessions is implicit in the reconnect path — no dedicated timer needed.
-      while (!stoppedRef.current) {
-        if (!tokenStore.getAccessToken()) {
-          setStatus("idle");
-          return;
-        }
-
-        setStatus((s) => (s === "idle" ? "connecting" : "reconnecting"));
-
-        try {
-          const { token } = await issueSseToken();
-          const controller = new AbortController();
-          abortRef.current = controller;
-
-          const tenant = tokenStore.getTenant() ?? env.defaultTenant;
-          const url = `${env.apiBase}/api/v1/sse/stream?token=${encodeURIComponent(token)}`;
-
-          const response = await fetch(url, {
-            method: "GET",
-            headers: {
-              Accept: "text/event-stream",
-              ...(tenant ? { tenant } : {}),
-            },
-            signal: controller.signal,
-          });
-
-          if (!response.ok || !response.body) {
-            throw new Error(`SSE stream refused: ${response.status}`);
-          }
-
-          setStatus("connected");
-          backoff = INITIAL_BACKOFF_MS;
-
-          const reader = response.body.getReader();
-          for await (const ev of parseSseStream(reader)) {
-            appendEvent(ev);
-          }
-
-          // Stream ended cleanly — loop will retry unless stopped.
-        } catch (err) {
-          if (stoppedRef.current) return;
-          if (err instanceof DOMException && err.name === "AbortError") return;
-          setStatus("error");
-        }
-
-        if (stoppedRef.current) return;
-        setStatus("reconnecting");
-        await new Promise((r) => setTimeout(r, backoff));
-        backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+    /** Opens one stream using a fresh single-use token and schedules a retry if it ends while mounted. */
+    async function connect() {
+      if (!tokenStore.getAccessToken()) {
+        setStatus("idle");
+        return;
       }
-    };
+      setStatus((s) => (s === "idle" ? "connecting" : "reconnecting"));
+      try {
+        const { token } = await issueSseToken(signal);
+        if (signal.aborted) return;
+
+        const tenant = tokenStore.getTenant() ?? env.defaultTenant;
+        const url = `${env.apiBase}/api/v1/sse/stream?token=${encodeURIComponent(token)}`;
+        const response = await fetch(url, {
+          headers: { Accept: "text/event-stream", ...(tenant ? { tenant } : {}) },
+          signal,
+        });
+        if (!response.ok || !response.body) {
+          throw new Error(`SSE stream refused: ${response.status}`);
+        }
+        setStatus("connected");
+        backoff = INITIAL_BACKOFF_MS;
+        for await (const event of parseSseStream(response.body.getReader())) {
+          appendEvent(event);
+        }
+      } catch {
+        if (signal.aborted) return;
+        setStatus("error");
+      }
+      if (signal.aborted) return;
+      setStatus("reconnecting");
+      reconnectTimer = window.setTimeout(() => void connect(), backoff);
+      backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+    }
 
     void connect();
 
     return () => {
-      stoppedRef.current = true;
-      abortRef.current?.abort();
-      setStatus("idle");
+      window.clearTimeout(reconnectTimer);
+      controller.abort();
     };
   }, [appendEvent]);
 

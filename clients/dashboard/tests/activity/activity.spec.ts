@@ -72,6 +72,34 @@ test.describe("activity (/activity)", () => {
     await installShellMocks(page);
   });
 
+  test("a remounted dashboard opens one live stream when token responses arrive", async ({ page }) => {
+    // Deliver token responses asynchronously, even to a subscriber that unmounted in the meantime.
+    await page.addInitScript(() => {
+      const original = window.fetch;
+      let streams = 0;
+      window.fetch = (input, init) => {
+        const path = new URL(input instanceof Request ? input.url : input.toString(), location.href).pathname;
+        if (path === "/api/v1/sse/token") {
+          return Promise.resolve(Response.json({ token: "local-test" }));
+        }
+        if (path === "/api/v1/sse/stream") {
+          document.documentElement.dataset.streamsOpened = String(++streams);
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("event: StreamReady\ndata: {}\n\n"));
+            },
+          });
+          return Promise.resolve(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+        }
+        return original(input, init);
+      };
+    });
+
+    await page.goto("/activity");
+    await expect(page.getByRole("region", { name: "Live", exact: true }).getByText("StreamReady").last()).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-streams-opened", "1");
+  });
+
   test("with Audit trail access, history renders and survives a refresh", async ({ page }) => {
     await grantPermissions(page, [AUDIT_VIEW]);
     await mockJsonResponse(page, "**/api/v1/audits**", paged([HISTORY_ROW]));
