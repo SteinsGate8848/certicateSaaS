@@ -1,3 +1,6 @@
+using FSH.Framework.Shared.Persistence;
+using Mediator;
+
 namespace FSH.Modules.Certificates.Contracts;
 
 public sealed record PreviewRequest(Guid ValidationId, string Strategy, string[]? RowIds);
@@ -12,3 +15,9 @@ public sealed record OrderDto(Guid OrderId, Guid QuoteId, string Status, string 
     int? SettledAmountMinor, int AdjustmentAmountMinor, string AdjustmentStatus, string? CheckoutUrl, string PaymentProvider, string SyncStatus,
     DateTime? LastProviderCheckUtc, DateTime? NextProviderCheckUtc, IReadOnlyList<OrderEvent> Timeline);
 public sealed record IssuedRow(string RowId, string Status, Guid? PdfFileId, string? ErrorCode);
+public sealed record PreviewCommand(Guid BatchId, string Key, PreviewRequest Request) : ICommand<JobRef>;
+public sealed record QuoteCommand(Guid BatchId, string Key, QuoteRequest Request) : ICommand<QuoteDto>;
+public sealed record OrderCommand(Guid BatchId, string Key, OrderRequest Request) : ICommand<OrderDto>;
+public sealed record ExportCommand(Guid BatchId, string Key, ExportRequest Request) : ICommand<JobRef>;
+public sealed record ReadOrderQuery(Guid BatchId, Guid OrderId) : IQuery<OrderDto>;
+public sealed record IssuedRowsQuery(Guid BatchId, Guid OrderId, int PageNumber, int PageSize) : IQuery<PagedResponse<IssuedRow>>;

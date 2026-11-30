@@ -32,6 +32,32 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
             List<Guid> validations;
             try
             {
+                var deliveries = await db.RosterOperations.Where(o => (o.Kind == "preview" || o.Kind == "export") && (o.Status == "queued" || o.Status == "running"))
+                    .OrderBy(o => o.Id).Take(100).Select(o => o.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+                foreach (Guid delivery in deliveries)
+                {
+                    Delivery.DeliveryCommands.Enqueue(queue, logger, tenant.Id, delivery);
+                }
+                var checkouts = await db.Orders.AsNoTracking().Where(o => o.CreemProductId != null && (o.Status == "awaitingPayment" || o.Status == "refundPending")
+                    && (o.NextProviderCheckUtc == null || o.NextProviderCheckUtc <= now)).OrderBy(o => o.NextProviderCheckUtc)
+                    .Select(o => o.Id).Take(50).ToListAsync(cancellationToken).ConfigureAwait(false);
+                foreach (Guid checkout in checkouts)
+                {
+                    queue.Enqueue<Delivery.DeliveryWorker>(w => w.ReconcilePaymentAsync(tenant.Id, checkout, CancellationToken.None));
+                }
+                var receipts = await db.Orders.Where(o => o.Status == "awaitingPayment" && o.ProviderReceipt != null)
+                    .Select(o => o.ProviderReceipt!).Take(100).ToListAsync(cancellationToken).ConfigureAwait(false);
+                foreach (string receipt in receipts)
+                {
+                    await scope.ServiceProvider.GetRequiredService<Delivery.SandboxCheckout>().ReconcileAsync(receipt, cancellationToken).ConfigureAwait(false);
+                }
+                var expired = await db.Orders.Where(o => (o.Status == "authorized" || o.Status == "awaitingPayment") && o.DeadlineUtc <= now)
+                    .Select(o => new { o.Id, o.BatchId }).Take(100).ToListAsync(cancellationToken).ConfigureAwait(false);
+                foreach (var order in expired)
+                {
+                    await Delivery.DeliveryWorker.ExpireAsync(db, order.Id, order.BatchId, cancellationToken).ConfigureAwait(false);
+                    db.ChangeTracker.Clear();
+                }
                 validations = await db.RosterOperations.Where(o => o.Kind == "validate" && (o.Status == "queued" || o.Status == "running"))
                     .OrderBy(o => o.Id).Take(100).Select(o => o.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
                 imports = await db.Imports.Where(x => x.Status == "queued" || (x.Status == "running" && x.LeaseUntilUtc <= now))

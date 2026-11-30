@@ -1,8 +1,9 @@
 namespace FSH.Modules.Certificates.Features.v1;
 
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1032", Justification = "A studio error requires an HTTP status and a stable code.")]
-public sealed class StudioException(int status, string code, string? field = null, int? revision = null) : Exception(code)
+public sealed class StudioException(int status, string code, string? field = null, int? revision = null, Guid? orderId = null) : Exception(code)
 {
+    internal Guid? OrderId { get; } = orderId;
     internal int Status { get; } = status;
     internal string Code { get; } = code;
     internal string? Field { get; } = field;

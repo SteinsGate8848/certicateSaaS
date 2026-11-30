@@ -20,6 +20,10 @@ internal sealed class StudioProblemFilter(IStringLocalizer<CertificatesResources
         {
             string detail = messages[problem.Code];
             var extensions = new Dictionary<string, object?> { ["code"] = problem.Code, ["traceId"] = context.HttpContext.TraceIdentifier };
+            if (problem.OrderId.HasValue)
+            {
+                extensions["orderId"] = problem.OrderId;
+            }
             if (problem.Revision.HasValue)
             {
                 extensions["currentRevision"] = problem.Revision;

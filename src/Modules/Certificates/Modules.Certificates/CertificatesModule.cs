@@ -7,6 +7,7 @@ using FSH.Framework.Web.Idempotency;
 using FSH.Modules.Certificates.Contracts;
 using FSH.Modules.Certificates.Contracts.Authorization;
 using FSH.Modules.Certificates.Data;
+using FSH.Modules.Certificates.Features.v1.Delivery;
 using FSH.Modules.Certificates.Endpoints;
 using FSH.Modules.Auditing.Contracts;
 using FSH.Modules.Certificates.Features.v1.Batches;
@@ -38,6 +39,18 @@ public sealed class CertificatesModule : IModule
         builder.Services.AddScoped<IFileAccessPolicy, DraftFilePolicy>();
         builder.Services.AddScoped<DraftAssetAccess>();
         builder.Services.AddScoped<IFileAccessPolicy, BatchFilePolicy>();
+        builder.Services.AddScoped<DeliveryFilePolicy>();
+        builder.Services.AddScoped<IFileAccessPolicy>(sp => sp.GetRequiredService<DeliveryFilePolicy>());
+        builder.Services.AddScoped<DeliveryWorker>();
+        builder.Services.AddScoped<SandboxCheckout>();
+#pragma warning disable S1075 // Test credentials are sent exclusively to the fixed Creem test origin.
+        builder.Services.AddHttpClient<CreemTestPayments>(client =>
+        {
+            client.BaseAddress = new Uri("https://test-api.creem.io/v1/");
+            client.Timeout = TimeSpan.FromSeconds(15);
+        }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+#pragma warning restore S1075
+        builder.Services.AddScoped<DeliveryFiles>();
         builder.Services.AddScoped<ImportWorker>();
         builder.Services.AddScoped<RosterValidationWorker>();
         builder.Services.AddHttpClient("CertificateRoster").RemoveAllLoggers()
@@ -151,6 +164,37 @@ public sealed class CertificatesModule : IModule
         group.MapGet("/batches/{id:guid}/rows", (Guid id, Guid validationId, string? status, int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
             mediator.Send(new ListRosterRowsQuery(id, validationId, status, pageNumber ?? 1, pageSize ?? 20), ct))
             .WithName("ListCertificateRosterRows").RequirePermission(CertificatePermissions.View).NoAuditBody();
+
+        group.MapPost("/batches/{id:guid}/previews", async (Guid id, PreviewRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var job = await mediator.Send(new PreviewCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct).ConfigureAwait(false);
+            return TypedResults.Accepted($"/api/v1/certificates/jobs/{job.JobId}", job);
+        }).WithName("CertificatePreviewCommand").RequirePermission(CertificatePermissions.Design).NoAuditBody();
+        group.MapPost("/batches/{id:guid}/quotes", async (Guid id, QuoteRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var quote = await mediator.Send(new QuoteCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct).ConfigureAwait(false);
+            return TypedResults.Created($"/api/v1/certificates/batches/{id}/quotes/{quote.QuoteId}", quote);
+        }).WithName("CertificateQuoteCommand").RequirePermission(CertificatePermissions.Design).NoAuditBody();
+        group.MapPost("/batches/{id:guid}/orders", async (Guid id, OrderRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var order = await mediator.Send(new OrderCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct).ConfigureAwait(false);
+            return TypedResults.Created($"/api/v1/certificates/batches/{id}/orders/{order.OrderId}", order);
+        }).WithName("CertificateOrderCommand").RequirePermission(CertificatePermissions.Design).NoAuditBody();
+        group.MapPost("/batches/{id:guid}/exports", async (Guid id, ExportRequest body, HttpContext http, IMediator mediator, CancellationToken ct) =>
+        {
+            var job = await mediator.Send(new ExportCommand(id, http.Request.Headers["Idempotency-Key"].ToString(), body), ct).ConfigureAwait(false);
+            return TypedResults.Accepted($"/api/v1/certificates/jobs/{job.JobId}", job);
+        }).WithName("CertificateExportCommand").RequirePermission(CertificatePermissions.Design).NoAuditBody();
+        group.MapGet("/batches/{id:guid}/orders/{orderId:guid}", (Guid id, Guid orderId, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new ReadOrderQuery(id, orderId), ct)).WithName("ReadCertificateOrder").RequirePermission(CertificatePermissions.View).NoAuditBody();
+        group.MapGet("/batches/{id:guid}/results", (Guid id, Guid orderId, int? pageNumber, int? pageSize, IMediator mediator, CancellationToken ct) =>
+            mediator.Send(new IssuedRowsQuery(id, orderId, pageNumber ?? 1, pageSize ?? 20), ct)).WithName("ReadIssuedCertificateRows")
+            .RequirePermission(CertificatePermissions.View).NoAuditBody();
+        if (endpoints.ServiceProvider.GetRequiredService<IHostEnvironment>().IsDevelopment())
+        {
+            CreateSandboxPaymentEndpoint.Map(endpoints);
+            UpdateCreemPaymentEndpoint.Map(endpoints);
+        }
 
         var recurring = endpoints.ServiceProvider.GetService<IRecurringJobManager>();
         recurring?.AddOrUpdate<EditWorker>("certificates-recover-edits", worker => worker.RecoverAsync(CancellationToken.None),

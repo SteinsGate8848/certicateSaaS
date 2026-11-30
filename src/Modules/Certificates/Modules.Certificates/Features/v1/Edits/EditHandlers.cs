@@ -144,15 +144,18 @@ public sealed class GetJobHandler(CertificatesDbContext db) : IQueryHandler<GetJ
             .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (import is null)
         {
-            var validation = await db.RosterOperations.Where(o => o.Kind == "validate" && o.Id == query.JobId)
-                .Select(o => new { o.Id, o.Status, o.ResultJson, o.ErrorCode }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false)
+            var validation = await db.RosterOperations.Where(o => (o.Kind == "validate" || o.Kind == "preview" || o.Kind == "export") && o.Id == query.JobId)
+                .Select(o => new { o.Id, o.Kind, o.Status, o.ResultJson, o.ErrorCode, o.TotalRows, o.CompletedRows }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false)
                 ?? throw new StudioException(404, "JOB_NOT_FOUND");
             bool inProgress = validation.Status is "running" or "queued";
-            return new JobDto(validation.Id, "validate", validation.Status, inProgress ? 1000 : 0, new JobProgress(1, inProgress ? 0 : 1),
+            int validationCompleted = inProgress ? 0 : 1;
+            return new JobDto(validation.Id, validation.Kind, validation.Status, inProgress ? 1000 : 0,
+                validation.Kind == "validate" ? new JobProgress(1, validationCompleted) : new JobProgress(validation.TotalRows, validation.CompletedRows),
                 validation.ResultJson is null ? null : JsonSerializer.Deserialize<JsonElement>(validation.ResultJson),
                 validation.ErrorCode switch
                 {
                     null => null,
+                    "ZIP_FAILED" or "PREVIEW_RENDER_FAILED" => new JobError(validation.ErrorCode, "The artifact could not be delivered. Retry after recovery.", true),
                     "TEXT_LAYOUT_UNAVAILABLE" => new JobError(validation.ErrorCode, "The text layout service is unavailable. Try again later.", true),
                     _ => new JobError(validation.ErrorCode, "Review the roster and confirmed rules before retrying.", false)
                 });

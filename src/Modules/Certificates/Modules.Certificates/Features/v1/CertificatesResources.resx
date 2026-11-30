@@ -83,4 +83,20 @@
   <data name="INVALID_WARNING_ACKNOWLEDGEMENT" xml:space="preserve"><value>Confirm a current warning or correct its cell.</value></data>
   <data name="ROSTER_JOB_IN_PROGRESS" xml:space="preserve"><value>Wait for the current batch job to finish.</value></data>
   <data name="VALIDATION_STALE" xml:space="preserve"><value>The validation has expired. Refresh and validate the current data.</value></data>
+  <data name="INVALID_DELIVERY_ROWS" xml:space="preserve"><value>Select eligible rows from the current validation.</value></data>
+  <data name="PREVIEW_STALE" xml:space="preserve"><value>Refresh the sample before requesting a new quote.</value></data>
+  <data name="PRICING_UNAVAILABLE" xml:space="preserve"><value>Certificate pricing is currently unavailable.</value></data>
+  <data name="QUOTE_NOT_FOUND" xml:space="preserve"><value>The quote was not found.</value></data>
+  <data name="QUOTE_STALE" xml:space="preserve"><value>The quote has changed or expired. Request a new quote.</value></data>
+  <data name="ORDER_ROWS_LOCKED" xml:space="preserve"><value>Another active order already reserves one or more selected rows.</value></data>
+  <data name="ORDER_NOT_AUTHORIZED" xml:space="preserve"><value>Payment authorization is still required.</value></data>
+  <data name="ORDER_NOT_FOUND" xml:space="preserve"><value>The order was not found.</value></data>
+  <data name="INVALID_EXPORT_RETRY" xml:space="preserve"><value>This export cannot be retried under the selected order.</value></data>
+  <data name="PAYMENT_UNAVAILABLE" xml:space="preserve"><value>The payment provider is unavailable.</value></data>
+  <data name="TEXT_OVERFLOW" xml:space="preserve"><value>The text does not fit in the template.</value></data>
+  <data name="FILE_UNAVAILABLE" xml:space="preserve"><value>The private file is unavailable.</value></data>
+  <data name="CREEM_PRODUCT_UNAVAILABLE" xml:space="preserve"><value>Configure an active one-time tax-inclusive Creem test product.</value></data>
+  <data name="CREEM_INVALID_RESPONSE" xml:space="preserve"><value>The test payment provider returned an unexpected checkout.</value></data>
+  <data name="CREEM_TEST_UNAVAILABLE" xml:space="preserve"><value>Creem test payments are temporarily unavailable.</value></data>
+  <data name="CREEM_PAYMENT_MISMATCH" xml:space="preserve"><value>The payment does not match the signed order.</value></data>
 </root>
