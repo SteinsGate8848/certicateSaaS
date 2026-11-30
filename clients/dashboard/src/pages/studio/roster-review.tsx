@@ -93,8 +93,8 @@ export function RosterReview({ batchId, scope, validationId, counts, roster, dis
         </td></tr>)}</tbody></table></div> : <p>{t("review.noRows")}</p>)}
       <Pages page={rowPage} total={rows.data?.totalPages ?? 0} change={setRowPage} />
     </section>
-    <PreviewPanel key={previewId} scope={scope} previewId={previewId} validationId={validationId}
-      explicitIds={selection.all ? [] : selection.ids} disabled={disabled} onPreview={onPreview} />
+    <PreviewPanel key={previewId} batchId={batchId} scope={scope} previewId={previewId} validationId={validationId}
+      explicitIds={selection.all ? [] : selection.ids} selectedCount={selectedCount} disabled={disabled} onPreview={onPreview} />
     <section className="space-y-3 rounded-lg border bg-card p-5"><h2 className="text-lg font-semibold">{t("review.issues")}</h2>
       <label>{t("review.severity")} <select className={selectStyle} value={severity} onChange={(e) => { setSeverity(e.target.value as Issue["severity"]); setIssuePage(1); }}>
         <option value="error">{t("review.errors")}</option><option value="warning">{t("review.warnings")}</option></select></label>

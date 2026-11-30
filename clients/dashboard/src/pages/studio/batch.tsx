@@ -164,7 +164,8 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
     <header className="space-y-2"><Link className="text-sm underline" to="/templates">{t("templates.title")}</Link>
       <h1 className="text-2xl font-semibold">{t(review ? "review.title" : "batch.prepare")}</h1>
       {detail && <><h2>{detail.name}</h2><p className="break-all text-sm text-muted-foreground">{t("batch.version", { id: detail.templateVersionId })}</p>
-        <nav className="flex gap-4"><Link className="underline" aria-current={!review ? "page" : undefined} to={base + "/prepare"}>{t("batch.prepare")}</Link>
+        <nav className="flex flex-wrap gap-4"><Link className="underline" to={base}>{t("issue.detail")}</Link>
+          <Link className="underline" aria-current={!review ? "page" : undefined} to={base + "/prepare"}>{t("batch.prepare")}</Link>
           <Link className="underline" aria-current={review ? "page" : undefined} to={base + "/review"}>{t("review.title")}</Link></nav></>}
     </header>
     {loadErrors.map((q, i) => <p key={i} role="alert">{q.error?.message} <Button variant="link" onClick={() => void q.refetch()}>{t("retry")}</Button></p>)}

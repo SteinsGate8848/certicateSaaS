@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { getFileDownloadUrl } from "@/api/files";
 import type { BatchCommand, Preview } from "@/api/certificate-batches";
 import { Button } from "@/components/ui/button";
 
-export function PreviewPanel({ scope, previewId, validationId, explicitIds, disabled, onPreview }: {
-  scope: string; previewId: string | null; validationId: string; explicitIds: string[];
-  disabled: boolean; onPreview: (body: Extract<BatchCommand, { action: "previews" }>["body"]) => Promise<void>;
+export function PreviewPanel({ batchId, scope, previewId, validationId, explicitIds, selectedCount, disabled, onPreview }: {
+  batchId: string; scope: string; previewId: string | null; validationId: string; explicitIds: string[];
+  selectedCount: number; disabled: boolean; onPreview: (body: Extract<BatchCommand, { action: "previews" }>["body"]) => Promise<void>;
 }) {
   const { t } = useTranslation("studio");
   const receipt: Preview | null = JSON.parse(sessionStorage.getItem(scope + ".preview." + previewId) ?? "null");
@@ -22,6 +23,7 @@ export function PreviewPanel({ scope, previewId, validationId, explicitIds, disa
   });
   const overSampleLimit = explicitIds.length > 20;
   const canPreviewSelected = !disabled && explicitIds.length > 0 && !overSampleLimit;
+  const canQuote = !disabled && !!previewId && selectedCount > 0;
   return <section className="space-y-3 rounded-lg border bg-card p-5">
     <h2 className="text-lg font-semibold">{t("preview.title")}</h2>
     <div className="flex flex-wrap gap-2">
@@ -39,5 +41,6 @@ export function PreviewPanel({ scope, previewId, validationId, explicitIds, disa
       {file.data && <><iframe title={t("preview.pdf")} src={file.data.url} className="h-[55vh] min-h-72 w-full rounded border" />
         <a className="underline" target="_blank" rel="noreferrer" href={file.data.url}>{t("preview.open")}</a></>}
     </>}
+    {canQuote && <div><Button asChild><Link to={"/batches/" + encodeURIComponent(batchId) + "?quote=1"}>{t("quote.continue")}</Link></Button></div>}
   </section>;
 }

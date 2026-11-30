@@ -7,7 +7,7 @@ import { columnLetter, csvRecords } from "../../src/pages/studio/roster-csv.ts";
 
 export function emptyBatch(templateVersionId: string, name: string): Batch {
   return { batchId: randomUUID(), name, templateVersionId, status: "preparing", dataRevision: 0, importId: null,
-    validationId: null, previewId: null, orderId: null, latestExportJobId: null, activeJobIds: [] };
+    validationId: null, previewId: null, orderId: null, latestExportJobId: null, latestExportOrderId: null, createdAt: new Date().toISOString(), activeJobIds: [] };
 }
 export function sampleCsv() {
   const lines = ["Full Name,Attendance,Notes,Notes"];
@@ -202,5 +202,5 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
     intents.set(intentKey, { raw, result: ref, status: 202 });
     return send(ref, 202);
   }
-  return { serve, seedReviewed };
+  return { serve, checkout: delivery.checkout, seedReviewed };
 }

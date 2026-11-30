@@ -57,7 +57,7 @@ export type TemplateSummary = { templateId: string; name: string; latestVersionI
 export type Batch = {
   batchId: string; name: string; templateVersionId: string; status: string; dataRevision: number;
   importId: string | null; validationId: string | null; previewId: string | null; orderId: string | null;
-  latestExportJobId: string | null; activeJobIds: string[];
+  latestExportJobId: string | null; latestExportOrderId?: string | null; createdAt?: string; activeJobIds: string[];
 };
 
 function pageQuery(pageNumber: number) {

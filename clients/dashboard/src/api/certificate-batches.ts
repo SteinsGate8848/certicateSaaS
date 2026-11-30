@@ -42,8 +42,26 @@ export type BatchJob = JobState & (
 const base = "/api/v1/certificates";
 const batchPath = (id: string) => base + "/batches/" + encodeURIComponent(id);
 export type Selection = { all: boolean; ids: string[] };
+export type QuoteSelection = { mode: "allReady" } | { mode: "selected"; rowIds: string[] };
+export type Quote = {
+  quoteId: string; validationId: string; previewId: string; selectedCount: number; billableCount: number;
+  unitAmountMinor: number; totalAmountMinor: number; currency: string; expiresAt: string;
+};
+export type Order = {
+  orderId: string; quoteId: string; status: string; currency: string; quotedAmountMinor: number;
+  settledAmountMinor: number | null; adjustmentAmountMinor?: number; adjustmentStatus?: string; checkoutUrl: string | null;
+};
+export function readOrder(id: string, orderId: string) {
+  return apiFetch<Order>(batchPath(id) + "/orders/" + encodeURIComponent(orderId));
+}
 function post<T>(id: string, action: string, body: object, key: string) {
   return apiFetch<T>(batchPath(id) + "/" + action, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(body) });
+}
+export function requestQuote(id: string, body: { validationId: string; previewId: string; selection: QuoteSelection }, key: string) {
+  return post<Quote>(id, "quotes", body, key);
+}
+export function createOrder(id: string, quoteId: string, key: string) {
+  return post<Order>(id, "orders", { quoteId }, key);
 }
 export function readRoster(id: string, importId: string) {
   return apiFetch<Roster>(batchPath(id) + "/imports/" + encodeURIComponent(importId));

@@ -71,6 +71,7 @@ function contract(): Connect.NextHandleFunction {
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(body));
     };
+    if (batchFixture.checkout(req, res, url)) return;
     if (route === "/studio-preview/roster.csv") {
       res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="workshop-roster.csv"' });
       res.end(sampleCsv());
