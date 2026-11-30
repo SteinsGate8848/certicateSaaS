@@ -26,7 +26,7 @@ const catalogFiles = (locale: string): string[] =>
     .map((f) => f.replace(/\.json$/, ""))
     .sort();
 
-const namespaces = ["common", "nav", "auth", "settings", "sessions", "users", "roles", "impersonation", "billing", "tenants", "webhooks", "audits", "notifications", "health", "dashboard"];
+const namespaces = ["common", "nav", "auth", "settings", "sessions", "users", "roles", "impersonation", "billing", "tenants", "webhooks", "audits", "notifications", "health", "dashboard", "certificateJobs"];
 
 test.describe("catalog parity", () => {
   // The list above is hand-maintained, so it can drift from what actually ships: a namespace

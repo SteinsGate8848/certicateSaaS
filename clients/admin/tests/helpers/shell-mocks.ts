@@ -3,6 +3,8 @@ import { mockJsonResponse } from "./api-mocks";
 
 /** The full root-operator permission set — enough to satisfy every RouteGuard. */
 export const ADMIN_PERMS = [
+  "Permissions.Certificates.Operations.View",
+  "Permissions.Certificates.Operations.Retry",
   "Permissions.Tenants.View",
   "Permissions.Tenants.Create",
   "Permissions.Tenants.Update",
