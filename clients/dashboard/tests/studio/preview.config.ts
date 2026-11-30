@@ -26,15 +26,20 @@ function contract(): Connect.NextHandleFunction {
   const fileOwners = new Map<string, { draftId: string; category: string; available: boolean }>();
   const versions = new Map<string, TemplateVersion & { scene: Draft["scene"] }>();
   const batches = new Map<string, Batch>();
-  const serveBatch = batchContract(batches, (id, batchId) => {
+  const fileNames = new Map<string, string>();
+  const batchFixture = batchContract(batches, (id, batchId) => {
     const owner = fileOwners.get(id);
     return owner?.available && owner.draftId === batchId && owner.category === "certificate-csv" ? files.get(id) ?? null : null;
-  }, (id) => versions.get(id)!.scene.fields);
+  }, (id) => versions.get(id)!.scene.fields, (buffer, type, name) => {
+    const id = randomUUID();
+    files.set(id, buffer); mimeTypes.set(id, type); fileNames.set(id, name);
+    return id;
+  });
   const writes = new Map<string, { raw: string; result: unknown }>();
   const jobs = new Map<string, { ref: JobRef; poll: number; result: EditJob["result"]; partial: boolean; draftId: string }>();
   const intents = new Map<string, { body: string; ref: JobRef }>();
   const created = new Map<string, Draft>();
-  const assetLinks = new Map<string, { id: string; expires: number }>();
+  const assetLinks = new Map<string, { id: string; expires: number; inline: boolean }>();
   function blank(): Draft {
     return { draftId: randomUUID(), revision: 1, fromTemplateVersionId: null,
       scene: { schemaVersion: 1, page: { widthMm: 297, heightMm: 210, backgroundColor: "#ffffff" }, fields: [], elements: [] } };
@@ -74,12 +79,16 @@ function contract(): Connect.NextHandleFunction {
     if (route === "/studio-preview") {
       const token = fakeJwt({ sub: TEST_USER.sub, name: "Studio preview", tenant: TEST_USER.tenant, exp: Math.floor(Date.now() / 1000) + 86400 });
       let destination = url.searchParams.has("two") ? "/studio/" + two.draftId : "/studio";
-      if (url.searchParams.has("batch")) {
+      if (url.searchParams.has("batch") || url.searchParams.has("issuance")) {
         const id = randomUUID();
         versions.set(id, { templateId: randomUUID(), templateVersionId: id, name: "Workshop", versionNumber: 1, publishedAt: new Date().toISOString(), thumbnailFileId: null, scene: sample });
         const demo = emptyBatch(id, "Workshop roster");
         batches.set(demo.batchId, demo);
         destination = "/batches/" + demo.batchId + "/prepare";
+        if (url.searchParams.has("issuance")) {
+          batchFixture.seedReviewed(demo, url.searchParams.get("scenario") ?? "retry");
+          destination = "/batches/" + demo.batchId + "/review";
+        }
       }
       res.writeHead(200, { "Content-Type": "text/html", "Cache-Control": "no-store" });
       res.end(`<script>localStorage.setItem("fsh.dashboard.accessToken",${JSON.stringify(token)});localStorage.setItem("fsh.dashboard.tenant","acme");location.replace(${JSON.stringify(destination)});</script>`);
@@ -96,7 +105,8 @@ function contract(): Connect.NextHandleFunction {
       const link = assetLinks.get(route);
       const image = link && files.get(link.id);
       if (!link || !image || link.expires <= Date.now()) return json({}, 403);
-      res.writeHead(200, { "Content-Type": mimeTypes.get(link.id)!, "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": mimeTypes.get(link.id)!, "Cache-Control": "no-store",
+        "Content-Disposition": (link.inline ? "inline" : "attachment") + '; filename="' + (fileNames.get(link.id) ?? "asset") + '"' });
       return res.end(image);
     }
     if (!route.startsWith("/api/")) return next();
@@ -126,10 +136,11 @@ function contract(): Connect.NextHandleFunction {
         fileOwners.get(file[1])!.available = true;
         return json({ id: file[1], status: "Available", visibility: "Private", scanStatus: 1 });
       }
-      if (url.searchParams.get("inline") !== "true") return json({}, 400);
+      const inline = url.searchParams.get("inline") === "true";
+      if (!inline && !fileNames.has(file[1])) return json({}, 400);
       const expires = Date.now() + 60000;
       const path = "/signature-read/" + randomUUID();
-      assetLinks.set(path, { id: file[1], expires });
+      assetLinks.set(path, { id: file[1], expires, inline });
       return json({ url: path, expiresAt: new Date(expires) });
     }
     const key = String(req.headers["idempotency-key"] ?? "");
@@ -152,7 +163,7 @@ function contract(): Connect.NextHandleFunction {
       const version = versions.get(route.split("/").pop()!);
       return version ? json(version) : json({}, 404);
     }
-    if (route.startsWith(base + "/") && await serveBatch(req, res, url)) return;
+    if (route.startsWith(base + "/") && await batchFixture.serve(req, res, url)) return;
     if ((route.endsWith("/publish") || route === base + "/batches") && req.method === "POST") {
       const raw = (await bytes(req)).toString();
       const input = JSON.parse(raw);

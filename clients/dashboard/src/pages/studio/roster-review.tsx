@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
 import { listIssues, listRows, rowStatuses, type Changes, type Counts, type Issue, type Roster, type RowStatus } from "@/api/certificate-batches";
+import { PreviewPanel } from "./roster-preview";
+import type { BatchCommand, Selection } from "@/api/certificate-batches";
 import { selectStyle } from "./roster-rules";
 
 function Pages({ page, total, change }: { page: number; total: number; change: (page: number) => void }) {
@@ -45,7 +47,8 @@ function IssueDetail({ issue, disabled, prepare, onCorrect }: {
   </article>;
 }
 
-export function RosterReview({ batchId, scope, validationId, counts, roster, disabled, canCorrect, initialStatus, onCorrect }: {
+export function RosterReview({ batchId, scope, validationId, counts, roster, disabled, canCorrect, initialStatus, onCorrect, previewId, onPreview }: {
+  previewId: string | null; onPreview: (body: Extract<BatchCommand, { action: "previews" }>["body"]) => Promise<void>;
   batchId: string; scope: string; validationId: string; counts?: Counts; roster: Roster; disabled: boolean; canCorrect: boolean;
   initialStatus: RowStatus; onCorrect: (changes: Changes) => void;
 }) {
@@ -55,7 +58,6 @@ export function RosterReview({ batchId, scope, validationId, counts, roster, dis
   const [status, setStatus] = useState<RowStatus>(initialStatus);
   const [rowPage, setRowPage] = useState(1);
   const selectKey = scope + ".selection." + validationId;
-  type Selection = { all: boolean; ids: string[] };
   const [selection, setSelection] = useState<Selection>(() => JSON.parse(sessionStorage.getItem(selectKey) ?? '{"all":false,"ids":[]}'));
   const totals = useQueries({ queries: rowStatuses.map((s) => ({
     queryKey: ["batch-count", scope, validationId, s], queryFn: () => listRows(batchId, validationId, s, 1, 1), enabled: !counts,
@@ -85,9 +87,14 @@ export function RosterReview({ batchId, scope, validationId, counts, roster, dis
         <tbody>{rows.data.items.map((row) => <tr className="border-t" key={row.rowId}><td>
           {row.status === "ready" && <input aria-label={t("review.select", { n: row.recordNumber })} type="checkbox" disabled={disabled} checked={selection.all !== selection.ids.includes(row.rowId)}
             onChange={() => choose({ ...selection, ids: selection.ids.includes(row.rowId) ? selection.ids.filter((id) => id !== row.rowId) : [...selection.ids, row.rowId] })} />} {row.recordNumber}
-        </td>{roster.columns.map((c) => <td className="whitespace-pre-wrap p-2" key={c.id}>{row.values[c.id]}</td>)}<td>{row.reasonCodes.join(", ")}</td></tr>)}</tbody></table></div> : <p>{t("review.noRows")}</p>)}
+        </td>{roster.columns.map((c) => <td className="whitespace-pre-wrap p-2" key={c.id}>{row.values[c.id]}</td>)}<td>{row.reasonCodes.join(", ")}
+          {(row.status === "ready" || row.status === "review") && <Button variant="link" size="sm" disabled={disabled}
+            onClick={() => void onPreview({ validationId, strategy: "selected", rowIds: [row.rowId] })}>{t("preview.record", { n: row.recordNumber })}</Button>}
+        </td></tr>)}</tbody></table></div> : <p>{t("review.noRows")}</p>)}
       <Pages page={rowPage} total={rows.data?.totalPages ?? 0} change={setRowPage} />
     </section>
+    <PreviewPanel key={previewId} scope={scope} previewId={previewId} validationId={validationId}
+      explicitIds={selection.all ? [] : selection.ids} disabled={disabled} onPreview={onPreview} />
     <section className="space-y-3 rounded-lg border bg-card p-5"><h2 className="text-lg font-semibold">{t("review.issues")}</h2>
       <label>{t("review.severity")} <select className={selectStyle} value={severity} onChange={(e) => { setSeverity(e.target.value as Issue["severity"]); setIssuePage(1); }}>
         <option value="error">{t("review.errors")}</option><option value="warning">{t("review.warnings")}</option></select></label>

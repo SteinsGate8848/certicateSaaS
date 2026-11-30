@@ -1,3 +1,4 @@
+import { issuanceContract } from "./issuance-contract.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Batch, Scene } from "../../src/api/certificate-studio.ts";
@@ -83,11 +84,21 @@ function validate(data: Import, rules: Rules, fields: Scene["fields"]) {
   return counts;
 }
 
-export function batchContract(batches: Map<string, Batch>, csv: (file: string, owner: string) => Buffer | null, fields: (version: string) => Scene["fields"]) {
+export function batchContract(batches: Map<string, Batch>, csv: (file: string, owner: string) => Buffer | null, fields: (version: string) => Scene["fields"], file: (bytes: Buffer, type: string, name: string) => string) {
   const rosters = new Map<string, Import>();
   const jobs = new Map<string, { batch: Batch; job: BatchJob; execute: () => void; polls: number }>();
   const intents = new Map<string, { raw: string; result: unknown; status: number }>();
-  return async function serve(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  const delivery = issuanceContract(batches, (batch) => rosters.get(batch.importId ?? "")?.rows ?? [], file);
+  function seedReviewed(batch: Batch, scenario: string) {
+    const data = parse(Buffer.from(sampleCsv()));
+    data.rules = { mapping: [{ fieldKey: "recipientName", columnId: "c1" }], filters: [{ columnId: "c2", op: "equals", value: "Present" }], dateInputFormat: "yyyy-MM-dd" };
+    validate(data, data.rules, fields(batch.templateVersionId));
+    rosters.set(data.roster.importId, data);
+    Object.assign(batch, { validationId: randomUUID(), importId: data.roster.importId, dataRevision: 2 });
+    delivery.scenarios.set(batch.batchId, scenario);
+  }
+  async function serve(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+    if (await delivery.serve(req, res, url)) return true;
     const path = url.pathname.replace("/api/v1/certificates/", "");
     const parts = path.split("/");
     function send(body: unknown, status = 200) {
@@ -180,6 +191,7 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
         const rules = { mapping: input.mapping, filters: input.filters, dateInputFormat: input.dateInputFormat };
         if (JSON.stringify(rules) !== JSON.stringify(data.rules)) batch.dataRevision++;
         data.rules = rules;
+        batch.previewId = null;
         batch.validationId = randomUUID();
         checked.result = { validationId: batch.validationId, dataRevision: batch.dataRevision, counts: validate(data, rules, fields(batch.templateVersionId)) };
       };
@@ -189,5 +201,6 @@ export function batchContract(batches: Map<string, Batch>, csv: (file: string, o
     const ref = { ...job };
     intents.set(intentKey, { raw, result: ref, status: 202 });
     return send(ref, 202);
-  };
+  }
+  return { serve, seedReviewed };
 }

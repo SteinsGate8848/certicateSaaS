@@ -6,11 +6,12 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/auth/use-auth";
 import { ApiRequestError } from "@/lib/api-client";
 import { designPermission, readBatch, readVersion, viewPermission, type Batch } from "@/api/certificate-studio";
-import { correctRoster, readBatchJob, readRoster, rowStatuses, startBatchJob, type BatchCommand, type BatchJob, type Changes, type Rules, type Suggestion, type Validation } from "@/api/certificate-batches";
+import { correctRoster, readRoster, rowStatuses, startBatchJob, type BatchCommand, type BatchJob, type Changes, type Rules, type Suggestion, type Validation } from "@/api/certificate-batches";
 import { useStudioSubmit } from "./use-studio-submit";
 import { RosterUpload } from "./roster-upload";
 import { RosterRules } from "./roster-rules";
 import { RosterReview } from "./roster-review";
+import { useBatchJob } from "./use-batch-job";
 
 function stored<T>(key: string): T | undefined {
   const raw = sessionStorage.getItem(key);
@@ -19,14 +20,7 @@ function stored<T>(key: string): T | undefined {
 
 function JobProgress({ id, scope, onDone }: { id: string; scope: string; onDone: (job: BatchJob) => void }) {
   const { t } = useTranslation("studio");
-  const job = useQuery({
-    queryKey: ["batch-job", scope, id], queryFn: ({ signal }) => readBatchJob(id, signal),
-    refetchInterval: (query) => {
-      const state = query.state.data;
-      if (!state || (state.status !== "queued" && state.status !== "running")) return false;
-      return Math.max(250, state.pollAfterMs);
-    },
-  });
+  const job = useBatchJob(scope, id);
   const delivered = useRef(false);
   const finish = useEffectEvent(onDone);
   useEffect(() => {
@@ -122,6 +116,9 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
         if (prefixes.some((prefix) => key.startsWith(prefix))) sessionStorage.removeItem(key);
       }
     }
+    if (job.kind === "preview" && job.result) {
+      sessionStorage.setItem(scope + ".preview." + job.result.previewId, JSON.stringify(job.result));
+    }
     if (job.kind === "filterSuggestion" && job.result) {
       sessionStorage.setItem(source + ".suggestion", JSON.stringify(job.result));
     }
@@ -194,6 +191,7 @@ function Workspace({ id, scope, review, canEdit }: { id: string; scope: string; 
     {detail?.validationId && roster.data && review && <>
       {!rules && <p>{t("review.rulesRequired")} <Link className="underline" to={base + "/prepare#mapping"}>{t("rules.mapping")}</Link></p>}
       <RosterReview key={detail.validationId} scope={scope} batchId={id} roster={roster.data} validationId={detail.validationId}
+        previewId={detail.previewId} onPreview={(body) => start({ action: "previews", body })}
         counts={validation?.counts} disabled={disabled} canCorrect={!disabled && !!rules} initialStatus={initialStatus} onCorrect={(changes) => void save(changes)} />
     </>}
   </main>;
