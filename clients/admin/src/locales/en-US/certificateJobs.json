@@ -25,11 +25,16 @@
   "refresh": "Refresh",
   "loading": "Looking up certificate jobs…",
   "empty": "No jobs match this ID.",
+  "reason": "Reason for retry",
   "invalidId": "Enter a complete job or order ID in UUID format.",
   "kind": "Task type",
   "succeeded": "Successful records",
   "quotedAmountMinor": "Quoted",
   "settledAmountMinor": "Settled",
   "adjustmentAmountMinor": "Adjustment",
-  "allForOrder": "View jobs for this order"
+  "retry": "Retry technical failure",
+  "sending": "Submitting retry…",
+  "updated": "Retry accepted. Tracking job {{id}}.",
+  "allForOrder": "View jobs for this order",
+  "waiting": "Waiting for the new job to appear."
 }

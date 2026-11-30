@@ -63,6 +63,7 @@ export const BillingPermissions = Object.freeze({
 
 export const CertificateOperationsPermissions = Object.freeze({
   View: "Permissions.Certificates.Operations.View",
+  Retry: "Permissions.Certificates.Operations.Retry",
 } as const);
 
 export const AuditingPermissions = Object.freeze({
@@ -107,9 +108,10 @@ export const PERMISSION_CATALOG: readonly PermissionGroup[] = [
   {
     key: "certificateJobs",
     category: "Certificate jobs",
-    blurb: "Look up certificate jobs across organizations.",
+    blurb: "Look up certificate jobs and recover technical failures across organizations.",
     entries: [
       { name: CertificateOperationsPermissions.View, description: "Look up certificate jobs", root: true },
+      { name: CertificateOperationsPermissions.Retry, description: "Retry technical certificate failures", root: true },
     ],
   },
   {

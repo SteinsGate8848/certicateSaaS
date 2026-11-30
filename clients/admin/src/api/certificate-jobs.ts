@@ -25,3 +25,11 @@ export function findCertificateJobs({ field, id }: JobLookup, signal: AbortSigna
   const query = new URLSearchParams({ [field]: id });
   return apiFetch<{ items: OperationsJob[] }>(`${BASE}?${query}`, { signal });
 }
+
+export type RetryRequest = { jobId: string; reason: string; key: string };
+export function retryCertificateJob({ jobId, reason, key }: RetryRequest) {
+  return apiFetch<{ jobId: string; status: string; pollAfterMs: number }>(
+    `${BASE}/${encodeURIComponent(jobId)}/retry`,
+    { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ reason }) },
+  );
+}
