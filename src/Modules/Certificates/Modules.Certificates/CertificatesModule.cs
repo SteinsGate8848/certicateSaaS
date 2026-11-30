@@ -84,6 +84,7 @@ public sealed class CertificatesModule : IModule
         var group = endpoints.MapGroup("api/v{version:apiVersion}/certificates")
             .WithTags("Certificates").WithApiVersionSet(versions).RequireAuthorization();
         group.AddEndpointFilter<StudioProblemFilter>();
+        CertificateOperationsEndpoints.Map(endpoints, versions);
 
         // D1 accepts an empty body and returns 201 with a Location header for the new draft.
         group.MapPost("/drafts", async (CreateDraftCommand? body, IMediator mediator, CancellationToken ct) =>

@@ -66,7 +66,9 @@
   <data name="INVALID_CANDIDATE" xml:space="preserve"><value>The candidate does not match this draft, revision or content.</value></data>
   <data name="IDEMPOTENCY_CONFLICT" xml:space="preserve"><value>This key was already used with a different request.</value></data>
   <data name="AI_QUOTA_EXCEEDED" xml:space="preserve"><value>The monthly allowance for AI edits has been reached.</value></data>
-  <data name="AI_NOT_CONFIGURED" xml:space="preserve"><value>Configure the DeepSeek provider, model and API key.</value></data>
+  <data name="AI_NOT_CONFIGURED" xml:space="preserve"><value>Check the selected AI provider, model and credentials.</value></data>
+  <data name="AI_PROVIDER_QUOTA_EXCEEDED" xml:space="preserve"><value>The provider's account allowance has been exhausted.</value></data>
+  <data name="AI_PROVIDER_RATE_LIMITED" xml:space="preserve"><value>The provider is rate-limiting requests. Retry later.</value></data>
   <data name="INVALID_SELECTION" xml:space="preserve"><value>Select an existing unlocked element.</value></data>
   <data name="AI_OUTPUT_INVALID" xml:space="preserve"><value>The model returned an invalid edit.</value></data>
   <data name="AI_PROVIDER_FAILED" xml:space="preserve"><value>The text provider could not complete this edit.</value></data>
@@ -99,4 +101,6 @@
   <data name="CREEM_INVALID_RESPONSE" xml:space="preserve"><value>The test payment provider returned an unexpected checkout.</value></data>
   <data name="CREEM_TEST_UNAVAILABLE" xml:space="preserve"><value>Creem test payments are temporarily unavailable.</value></data>
   <data name="CREEM_PAYMENT_MISMATCH" xml:space="preserve"><value>The payment does not match the signed order.</value></data>
+  <data name="OPS_EXACT_ID_REQUIRED" xml:space="preserve"><value>Enter exactly one job ID or order ID.</value></data>
+  <data name="OPS_PLATFORM_REQUIRED" xml:space="preserve"><value>A platform operator account is required.</value></data>
 </root>

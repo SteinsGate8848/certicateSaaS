@@ -161,8 +161,9 @@ public sealed partial class DeliveryWorker(IServiceScopeFactory scopes, IMultiTe
         var snapshot = await DeliverySnapshot.LoadAsync(db, batch, order.ValidationId, ct).ConfigureAwait(false);
         Dictionary<Guid, byte[]>? images = null;
         job.TotalRows = lines.Count;
-        job.CompletedRows = lines.Count(l => l.PdfFileId.HasValue || l.LastAttemptId == job.Id);
-        foreach (var line in lines.Where(l => !l.PdfFileId.HasValue && l.LastAttemptId != job.Id && !order.SettledAmountMinor.HasValue))
+        job.CompletedRows = lines.Count(l => l.PdfFileId.HasValue || l.LastAttemptId == job.Id || l.ErrorCode is not (null or "PDF_DELIVERY_FAILED"));
+        foreach (var line in lines.Where(l => !l.PdfFileId.HasValue && l.LastAttemptId != job.Id &&
+            l.ErrorCode is null or "PDF_DELIVERY_FAILED" && !order.SettledAmountMinor.HasValue))
         {
             try
             {
@@ -191,7 +192,8 @@ public sealed partial class DeliveryWorker(IServiceScopeFactory scopes, IMultiTe
             }
             catch (Exception ex) when (IsArtifactFailure(ex, ct))
             {
-                line.ErrorCode = "PDF_DELIVERY_FAILED";
+                // Invalid frozen content needs a correction. Technical storage failures can resume against the same order.
+                line.ErrorCode = ex is StudioException { Status: 422 } problem ? problem.Code : "PDF_DELIVERY_FAILED";
                 LogRowFailure(logger, order.Id, line.Number, ex.GetType().Name);
             }
             line.LastAttemptId = job.Id;
@@ -216,12 +218,17 @@ public sealed partial class DeliveryWorker(IServiceScopeFactory scopes, IMultiTe
         var current = await db.LockBatchAsync(batch.Id, ct).ConfigureAwait(false);
         int failed = lines.Count - success.Count;
         job.PublishedFileIds = zip.HasValue ? [zip.Value] : [];
-        job.ResultJson = DeliveryCommands.Encode(new { orderId = order.Id, succeeded = success.Count, failed, zipFileId = zip });
+        int retryableFailed = lines.Count(l => l.ErrorCode == "PDF_DELIVERY_FAILED");
+        if (failed > 0 && retryableFailed == 0 && job.ErrorCode is null)
+        {
+            job.ErrorCode = lines.FirstOrDefault(l => l.ErrorCode is not null)?.ErrorCode;
+        }
+        job.ResultJson = DeliveryCommands.Encode(new { orderId = order.Id, succeeded = success.Count, failed, retryableFailed, zipFileId = zip });
         job.Status = (failed, zip.HasValue, success.Count) switch { (0, true, _) => "succeeded", (_, _, > 0) => "partiallySucceeded", _ => "failed" };
         order.Record(job.Status, "export", job.Id);
         current.HasIssuedCertificates |= success.Count > 0;
         current.ActiveJobIds = current.ActiveJobIds.Where(id => id != job.Id).ToArray();
-        if (!order.SettledAmountMinor.HasValue && (failed == 0 || order.Attempts >= DeliveryCommands.MaxAttempts || order.DeadlineUtc <= DateTime.UtcNow))
+        if (!order.SettledAmountMinor.HasValue && (retryableFailed == 0 || order.Attempts >= DeliveryCommands.MaxAttempts || order.DeadlineUtc <= DateTime.UtcNow))
         {
             Settle(order, success.Count(l => l.Billable));
             if (order.Status == "settled")

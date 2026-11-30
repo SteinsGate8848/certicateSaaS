@@ -151,9 +151,7 @@ public sealed class DeliveryCommands(CertificatesDbContext db, ICurrentUser acto
                 }
                 if (order.LatestJobId == prior)
                 {
-                    bool archiveOnly = previous.ErrorCode == "ZIP_FAILED" && order.SettledAmountMinor.HasValue;
-                    if (previous.Status is not ("partiallySucceeded" or "failed") || (!archiveOnly &&
-                        (order.Status != "authorized" || order.Attempts >= MaxAttempts || order.DeadlineUtc <= DateTime.UtcNow)))
+                    if (!CanRetryExport(order, previous, DateTime.UtcNow))
                     {
                         throw new StudioException(409, "INVALID_EXPORT_RETRY");
                     }
@@ -174,6 +172,29 @@ public sealed class DeliveryCommands(CertificatesDbContext db, ICurrentUser acto
 
     internal const int MaxAttempts = 3;
 
+    /// <summary>Checks the latest failed export against the retry window. A settled archive can be rebuilt from existing PDFs.</summary>
+    internal static bool CanRetryExport(CertificateOrder order, CertificateRosterOperation job, DateTime now)
+    {
+        if (order.LatestJobId != job.Id || job.Kind != "export" || job.Status is not ("partiallySucceeded" or "failed"))
+        {
+            return false;
+        }
+        if (order.SettledAmountMinor.HasValue)
+        {
+            return job.ErrorCode == "ZIP_FAILED";
+        }
+        if (job.ErrorCode != "ZIP_FAILED" && job.ResultJson is string result)
+        {
+            // Historical exports recorded all artifact failures under the technical delivery code.
+            using var summary = JsonDocument.Parse(result);
+            if (summary.RootElement.TryGetProperty("retryableFailed", out var count) && count.GetInt32() == 0)
+            {
+                return false;
+            }
+        }
+        return order.Status == "authorized" && order.Attempts < MaxAttempts && order.DeadlineUtc > now;
+    }
+
     /// <summary>Records server authorization and the first outbox job together so a closed browser cannot lose delivery.</summary>
     internal static void Authorize(CertificatesDbContext db, CertificateBatch batch, CertificateOrder order, string source = "pricing")
     {
@@ -185,7 +206,7 @@ public sealed class DeliveryCommands(CertificatesDbContext db, ICurrentUser acto
     }
 
     /// <summary>Creates a recoverable export pointing to the frozen order and advances batch recovery pointers.</summary>
-    private static void StartExport(CertificatesDbContext db, CertificateBatch batch, CertificateOrder order, Guid? previous)
+    internal static void StartExport(CertificatesDbContext db, CertificateBatch batch, CertificateOrder order, Guid? previous, string source = "worker")
     {
         var job = new CertificateRosterOperation { BatchId = batch.Id, ImportId = batch.ImportId!.Value, RequestedBy = order.RequestedBy,
             Kind = "export", Key = Guid.NewGuid().ToString("N"), RequestHash = string.Empty, ExpectedRevision = batch.DataRevision,
@@ -193,7 +214,7 @@ public sealed class DeliveryCommands(CertificatesDbContext db, ICurrentUser acto
         db.RosterOperations.Add(job);
         order.LatestJobId = job.Id;
         order.Attempts++;
-        order.Record(previous.HasValue ? "exportRetryQueued" : "exportQueued", "worker", job.Id);
+        order.Record(previous.HasValue ? "exportRetryQueued" : "exportQueued", source, job.Id);
         batch.LatestExportJobId = job.Id;
         batch.LatestExportOrderId = order.Id;
         batch.ActiveJobIds = [.. batch.ActiveJobIds, job.Id];
