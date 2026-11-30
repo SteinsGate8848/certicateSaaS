@@ -1,6 +1,6 @@
 import { apiFetch } from "@/lib/api-client";
 import type { PagedResponse } from "./catalog";
-import type { JobRef } from "./certificate-studio";
+import type { Batch, JobRef } from "./certificate-studio";
 
 export type Column = { id: string; header: string; letter: string };
 export type SampleRow = { rowId: string; recordNumber: number; values: Record<string, string> };
@@ -32,12 +32,14 @@ export type BatchCommand =
 export type Suggestion = { filters: Filter[]; explanation: string };
 export type Validation = { validationId: string; dataRevision: number; counts: Counts };
 export type Preview = { validationId: string; previewId: string; samples: { rowId: string; reason: string; watermarkedPdfFileId: string }[] };
+export type ExportResult = { orderId: string; succeeded: number; failed: number; zipFileId: string | null };
 type JobState = Omit<JobRef, "kind"> & { progress?: { completed: number; total: number } | null; error?: { code: string; message: string; retryable?: boolean } | null };
 export type BatchJob = JobState & (
   | { kind: "import"; result?: { importId: string; dataRevision: number; recordCount: number } | null }
   | { kind: "filterSuggestion"; result?: Suggestion | null }
   | { kind: "validate"; result?: Validation | null }
   | { kind: "preview"; result?: Preview | null }
+  | { kind: "export"; result?: ExportResult | null }
 );
 const base = "/api/v1/certificates";
 const batchPath = (id: string) => base + "/batches/" + encodeURIComponent(id);
@@ -51,8 +53,16 @@ export type Order = {
   orderId: string; quoteId: string; status: string; currency: string; quotedAmountMinor: number;
   settledAmountMinor: number | null; adjustmentAmountMinor?: number; adjustmentStatus?: string; checkoutUrl: string | null;
 };
+export type IssuedRow = { rowId: string; status: string; pdfFileId: string | null; errorCode: string | null };
+export function listBatches(pageNumber: number) {
+  return apiFetch<PagedResponse<Batch>>(base + "/batches?pageSize=20&pageNumber=" + pageNumber);
+}
 export function readOrder(id: string, orderId: string) {
   return apiFetch<Order>(batchPath(id) + "/orders/" + encodeURIComponent(orderId));
+}
+export function listResults(id: string, orderId: string, pageNumber: number) {
+  const query = new URLSearchParams({ orderId, pageSize: "20", pageNumber: String(pageNumber) });
+  return apiFetch<PagedResponse<IssuedRow>>(batchPath(id) + "/results?" + query);
 }
 function post<T>(id: string, action: string, body: object, key: string) {
   return apiFetch<T>(batchPath(id) + "/" + action, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(body) });
@@ -62,6 +72,9 @@ export function requestQuote(id: string, body: { validationId: string; previewId
 }
 export function createOrder(id: string, quoteId: string, key: string) {
   return post<Order>(id, "orders", { quoteId }, key);
+}
+export function startExport(id: string, body: { orderId: string; retryOfJobId?: string }, key: string) {
+  return post<JobState>(id, "exports", body, key);
 }
 export function readRoster(id: string, importId: string) {
   return apiFetch<Roster>(batchPath(id) + "/imports/" + encodeURIComponent(importId));

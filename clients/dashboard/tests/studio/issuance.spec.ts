@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { createServer, type ViteDevServer } from "vite";
 
@@ -24,10 +25,20 @@ async function price(page: Page) {
   await page.getByRole("link", { name: "Continue to quote" }).click();
   await page.getByRole("button", { name: "Request quote" }).click();
 }
-test("watermarked PDF, idempotent checkout and payment return", async ({ page }) => {
+async function download(page: Page, name: string) {
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("button", { name, exact: true }).click();
+  const item = await waiting;
+  expect(await item.failure()).toBeNull();
+  return readFile((await item.path())!);
+}
+
+test("watermarked PDF, hosted payment return, partial downloads, technical retry and zero-cost reissue", async ({ page }) => {
   const orders: string[] = [];
+  const exports: { orderId: string; retryOfJobId?: string }[] = [];
   page.on("request", (r) => {
     if (r.url().endsWith("/orders") && r.method() === "POST") orders.push(r.headers()["idempotency-key"]);
+    if (r.url().endsWith("/exports")) exports.push(r.postDataJSON());
   });
   await samples(page);
   const pdf = await page.getByRole("link", { name: "Open PDF in a new tab" }).getAttribute("href");
@@ -47,7 +58,36 @@ test("watermarked PDF, idempotent checkout and payment return", async ({ page })
   await expect(page.getByRole("button", { name: "Generate certificates" })).toHaveCount(0);
   await page.getByRole("link", { name: "Continue payment" }).click();
   await page.getByRole("button", { name: "Confirm test payment" }).click();
-  await expect(page.getByText("authorized", { exact: false })).toBeVisible();
+  await expect(page.getByText("Succeeded 90 · Failed 2")).toBeVisible();
+  const originalDelivery = page.url();
+  const partial = await download(page, "Download ZIP");
+  expect(partial.readUInt32LE(partial.length - 22)).toBe(0x06054b50);
+  expect(partial.readUInt16LE(partial.length - 12)).toBe(90);
+  const single = await download(page, "Download PDF · r1");
+  expect(single.toString()).toContain("Participant 1");
+  expect(single.toString()).not.toContain("NOT FOR ISSUE");
+  await page.getByRole("button", { name: "Retry technical failures" }).click();
+  await expect(page.getByText("Succeeded 92 · Failed 0")).toBeVisible();
+  expect(exports).toHaveLength(1);
+  expect(exports[0].retryOfJobId).toBeTruthy();
+  await expect(page.getByText("Settled · $9.20")).toBeVisible();
+  await page.reload();
+  const complete = await download(page, "Download ZIP");
+  expect(complete.readUInt16LE(complete.length - 12)).toBe(92);
+  await page.getByRole("button", { name: "Get a new quote" }).click();
+  await page.getByRole("button", { name: "Request quote" }).click();
+  await expect(page.getByText("Selected 92 · Billable 0")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm zero-cost order" }).click();
+  await expect(page.getByRole("button", { name: "Generate certificates" })).toBeVisible();
+  await page.getByRole("button", { name: "Generate certificates" }).click();
+  await expect(page.getByText("Succeeded 90 · Failed 2")).toBeVisible();
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(originalDelivery);
+  await page.getByRole("button", { name: "Recover delivery task" }).click();
+  const restored = await download(page, "Download ZIP");
+  expect(restored.readUInt16LE(restored.length - 12)).toBe(92);
+  await page.getByRole("link", { name: "Issuance history", exact: true }).last().click();
+  await expect(page.getByRole("link", { name: "Workshop roster" }).first()).toBeVisible();
 });
 
 test("sample a review row, quote all except one across pages, and recover an occupied order", async ({ page }) => {
@@ -73,3 +113,63 @@ test("sample a review row, quote all except one across pages, and recover an occ
   await expect(page).toHaveURL(new RegExp("orderId=" + orderId));
 });
 
+test("a new validation clears preview eligibility and history restores a delivery without its current order pointer", async ({ page }) => {
+  await samples(page, "no-zip");
+  const base = page.url().replace(/\/review$/, "");
+  await page.getByRole("link", { name: "Prepare batch", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm rules and validate" }).click();
+  await expect(page.getByRole("button", { name: "Confirm rules and validate" })).toBeEnabled();
+  await page.getByRole("link", { name: "View validation results" }).click();
+  await expect(page.getByText("Generate samples for the current roster validation", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Continue to quote" })).toHaveCount(0);
+  await page.getByLabel("Select record 1", { exact: true }).check();
+  await page.getByRole("button", { name: "Preview selected records" }).click();
+  await expect(page.getByLabel("Sample record and reason").locator("option:checked")).toHaveText("r1 · Selected record");
+  await price(page);
+  await expect(page.getByText("Selected 1 · Billable 1")).toBeVisible();
+  await page.getByRole("button", { name: "Create order and pay" }).click();
+  await page.getByRole("button", { name: "Confirm test payment" }).click();
+  await expect(page.getByText("Succeeded 1 · Failed 0")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download ZIP" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Rebuild ZIP" }).click();
+  await expect(page.getByRole("button", { name: "Download ZIP" })).toBeVisible();
+  await expect(page.getByText("Settled · $0.10")).toBeVisible();
+  await page.route("**/certificates/batches/" + new URL(base).pathname.split("/").pop(), async (r) => {
+    const resp = await r.fetch(); await r.fulfill({ response: resp, json: { ...await resp.json(), orderId: null } });
+  });
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(base);
+  await expect(page.getByRole("button", { name: "Download PDF · r1" })).toBeVisible();
+  for (let n = 0; n < 21; n++) await page.request.get(origin + "/studio-preview?batch");
+  await page.goto(origin + "/batches");
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(20);
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Previous", exact: true })).toBeEnabled();
+  await expect(page.getByRole("main").getByRole("listitem").first()).toBeVisible();
+});
+
+test("expired quote, closed partial order, refund balance and single files without an archive", async ({ page }) => {
+  await samples(page, "refund");
+  await page.route("**/batches/*/quotes", async (r) => {
+    const response = await r.fetch(); const quote = await response.json();
+    await r.fulfill({ response, json: { ...quote, expiresAt: new Date(Date.now() - 1000).toISOString() } });
+  }, { times: 1 });
+  await price(page);
+  await expect(page.getByText("This quote expired.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create order and pay" })).toBeDisabled();
+  await page.getByRole("button", { name: "Request quote" }).click();
+  await page.getByRole("button", { name: "Create order and pay" }).click();
+  await page.getByRole("button", { name: "Confirm test payment" }).click();
+  await expect(page.getByText("Settled · $9.00")).toBeVisible();
+  await expect(page.getByText("Adjustment · $0.20 · pending")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry technical failures" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Get a new quote" })).toBeVisible();
+  await page.route("**/certificates/jobs/*", async (route) => {
+    const resp = await route.fetch(), data = await resp.json();
+    await route.fulfill({ response: resp, json: { ...data, result: { ...data.result, zipFileId: null } } });
+  });
+  await page.reload();
+  await expect(page.getByText("The archive is unavailable.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download ZIP" })).toHaveCount(0);
+  expect((await download(page, "Download PDF · r1")).toString()).toContain("%PDF-");
+});

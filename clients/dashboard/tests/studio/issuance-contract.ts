@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Batch } from "../../src/api/certificate-studio.ts";
-import type { BatchJob, Order, Quote, Row } from "../../src/api/certificate-batches.ts";
-import { certificatePdf } from "./issuance-files.ts";
+import type { BatchJob, IssuedRow, Order, Quote, Row } from "../../src/api/certificate-batches.ts";
+import { archive, certificatePdf } from "./issuance-files.ts";
 
-type SavedOrder = { batch: Batch; order: Order; rows: Row[] };
-type DeliveryJob = Extract<BatchJob, { kind: "preview" }>;
+type SavedOrder = { batch: Batch; order: Order; rows: Row[]; billable: Set<string>; results: IssuedRow[]; pdfs: Map<string, Buffer>; latest?: string };
+type DeliveryJob = Extract<BatchJob, { kind: "preview" | "export" }>;
 type FileStore = (bytes: Buffer, type: string, name: string) => string;
 
 export function issuanceContract(batches: Map<string, Batch>, rowsFor: (batch: Batch) => Row[], file: FileStore) {
@@ -20,13 +20,48 @@ export function issuanceContract(batches: Map<string, Batch>, rowsFor: (batch: B
     jobs.set(job.jobId, { job, batch, run, polls: 0 });
     return { jobId: job.jobId, kind: job.kind, status: job.status, pollAfterMs: job.pollAfterMs };
   }
+  function exportJob(saved: SavedOrder, retry: boolean) {
+    const { order, batch } = saved;
+    const ref: DeliveryJob = { jobId: randomUUID(), kind: "export", status: "queued", pollAfterMs: 350,
+      progress: { completed: 0, total: saved.rows.length } };
+    batch.latestExportJobId = saved.latest = ref.jobId;
+    batch.latestExportOrderId = order.orderId;
+    return queue(batch, ref, () => {
+      const scenario = scenarios.get(batch.batchId);
+      for (const [i, row] of saved.rows.entries()) {
+        const entry = saved.results[i];
+        if (entry.pdfFileId) continue;
+        if (!retry && scenario !== "no-zip" && saved.rows.length >= 3 && i >= saved.rows.length - 2) {
+          entry.status = "failed"; entry.errorCode = "STORAGE_TIMEOUT"; continue;
+        }
+        const bytes = certificatePdf(row.values.c1, false);
+        entry.pdfFileId = file(bytes, "application/pdf", row.rowId + ".pdf");
+        entry.status = "succeeded"; entry.errorCode = null;
+        saved.pdfs.set(row.rowId, bytes);
+        charged.add(batch.batchId + "/" + row.rowId);
+      }
+      const succeeded = saved.pdfs.size, failed = saved.rows.length - succeeded;
+      const packed = [...saved.pdfs].map(([id, bytes]) => ({ name: id + ".pdf", bytes }));
+      const zipFileId = packed.length && (scenario !== "no-zip" || retry) ? file(archive(packed), "application/zip", "certificates.zip") : null;
+      ref.result = { orderId: order.orderId, succeeded, failed, zipFileId };
+      if (!zipFileId && succeeded) ref.error = { code: "ZIP_FAILED", message: "Archive unavailable.", retryable: true };
+      ref.status = failed || !zipFileId ? "partiallySucceeded" : "succeeded";
+      ref.progress = { total: saved.rows.length, completed: saved.rows.length };
+      if (!failed || scenario === "refund" || scenario === "release") {
+        order.settledAmountMinor = saved.results.filter((r) => r.pdfFileId && saved.billable.has(r.rowId)).length * 10;
+        order.adjustmentAmountMinor = order.quotedAmountMinor - order.settledAmountMinor;
+        order.adjustmentStatus = failed ? scenario === "refund" ? "pending" : "completed" : "none";
+        order.status = scenario === "refund" && failed ? "refundPending" : "settled";
+      }
+    });
+  }
   function checkout(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (!url.pathname.startsWith("/studio-preview/checkout/")) return false;
     const saved = orders.get(url.pathname.split("/").pop()!);
     if (!saved) { res.writeHead(404); res.end(); return true; }
     const back = "/batches/" + saved.batch.batchId + "?orderId=" + saved.order.orderId;
     if (req.method === "POST") {
-      if (saved.order.status === "awaitingPayment") { saved.order.status = "authorized"; saved.order.checkoutUrl = null; }
+      if (saved.order.status === "awaitingPayment") { saved.order.status = "authorized"; saved.order.checkoutUrl = null; exportJob(saved, false); }
       res.writeHead(303, { Location: back }); res.end(); return true;
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -38,6 +73,10 @@ export function issuanceContract(batches: Map<string, Batch>, rowsFor: (batch: B
     function send(body: unknown, status = 200) {
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(body)); return true;
     }
+    function page<T>(items: T[]) {
+      const n = Number(url.searchParams.get("pageNumber") ?? 1), size = Number(url.searchParams.get("pageSize") ?? 20);
+      return send({ items: items.slice((n - 1) * size, n * size), pageNumber: n, pageSize: size, totalPages: Math.ceil(items.length / size), totalCount: items.length });
+    }
     const active = kind === "jobs" && jobs.get(id);
     if (active) {
       if (active.job.status === "queued" || active.job.status === "running") {
@@ -47,13 +86,14 @@ export function issuanceContract(batches: Map<string, Batch>, rowsFor: (batch: B
       return send(active.job);
     }
     if (kind !== "batches") return false;
-    if (!["previews", "quotes", "orders"].includes(action)) return false;
+    if (!id && req.method === "GET") return page([...batches.values()].reverse());
+    if (!["previews", "quotes", "orders", "exports", "results"].includes(action)) return false;
     const batch = batches.get(id);
     if (!batch) return send({}, 404);
     if (req.method === "GET") {
       const saved = orders.get(subId ?? url.searchParams.get("orderId") ?? "");
       if (!saved || saved.batch.batchId !== id) return send({}, 404);
-      return send(saved.order);
+      return action === "results" ? page(saved.results) : send(saved.order);
     }
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -98,8 +138,17 @@ export function issuanceContract(batches: Map<string, Batch>, rowsFor: (batch: B
       const order: Order = { quoteId: input.quoteId, orderId, status: paid ? "awaitingPayment" : "authorized", quotedAmountMinor: priced.quote.totalAmountMinor,
         settledAmountMinor: null, adjustmentAmountMinor: 0, adjustmentStatus: "none", currency: priced.quote.currency, checkoutUrl: paid ? "/studio-preview/checkout/" + orderId : null };
       batch.orderId = orderId;
-      orders.set(orderId, { batch, order, rows: priced.selection });
+      orders.set(orderId, { batch, order, rows: priced.selection, billable: priced.billable, pdfs: new Map(), results: priced.selection.map((r) => ({ rowId: r.rowId, status: "pending", errorCode: null, pdfFileId: null })) });
       return accepted({ ...order }, 201);
+    }
+    if (action === "exports") {
+      const saved = orders.get(input.orderId);
+      if (!saved || saved.batch.batchId !== id) return send({}, 404);
+      if (saved.latest && !input.retryOfJobId) return accepted(jobs.get(saved.latest)!.job, 202);
+      const archiveOnly = !!input.retryOfJobId && jobs.get(input.retryOfJobId)?.job.error?.code === "ZIP_FAILED";
+      if (!archiveOnly && saved.order.status !== "authorized") return send({ detail: "Order is not open for generation." }, 409);
+      if (input.retryOfJobId && (saved.latest !== input.retryOfJobId || (!archiveOnly && !saved.results.some((r) => r.errorCode)))) return send({}, 409);
+      return accepted(exportJob(saved, !!input.retryOfJobId), 202);
     }
     return send({}, 404);
   }

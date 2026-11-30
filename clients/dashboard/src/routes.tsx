@@ -180,6 +180,7 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: withSuspense(<OverviewPage />) },
           { path: "templates/:templateId?/:versionId?", element: withSuspense(<TemplatesPage />) },
+          { path: "batches", element: withSuspense(<BatchRecordsPage />) },
           { path: "batches/:batchId", element: withSuspense(<BatchRecordsPage />) },
           { path: "batches/:batchId/prepare", element: withSuspense(<BatchPage />) },
           { path: "batches/:batchId/review", element: withSuspense(<BatchPage />) },

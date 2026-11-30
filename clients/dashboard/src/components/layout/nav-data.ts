@@ -60,6 +60,7 @@ export type NavSection = {
 export const topNavTop: NavSpec[] = [
   { to: "/", labelKey: "nav.overview", icon: LayoutDashboard },
   { to: "/templates", labelKey: "nav.certificateTemplates", icon: Award, perm: viewPermission },
+  { to: "/batches", labelKey: "nav.issuanceHistory", icon: ScrollText, perm: viewPermission },
   { to: "/studio", labelKey: "nav.studio", icon: Award, perm: designPermission },
   // Each gate mirrors the permission the page's primary list endpoint enforces
   // server-side (Chat → channels list, Files → /files/mine). Same convention

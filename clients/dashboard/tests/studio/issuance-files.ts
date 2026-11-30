@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 
 // Small real files for the loopback browser fixture. Each PDF carries the synthetic row's name.
 export function certificatePdf(name: string, sample: boolean) {
@@ -23,4 +24,24 @@ export function certificatePdf(name: string, sample: boolean) {
   });
   const end = Buffer.byteLength(pdf);
   return Buffer.from(pdf + "xref\n0 6\n" + offsets.join("\n") + "\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + end + "\n%%EOF\n");
+}
+
+export function archive(files: { name: string; bytes: Buffer }[]) {
+  const records: Buffer[] = [], directory: Buffer[] = [];
+  let offset = 0;
+  for (const file of files) {
+    const name = Buffer.from(file.name);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50); header.writeUInt16LE(20, 4);
+    header.writeUInt32LE(crc32(file.bytes), 14);
+    header.writeUInt32LE(file.bytes.length, 18); header.writeUInt32LE(file.bytes.length, 22); header.writeUInt16LE(name.length, 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50); entry.writeUInt16LE(20, 4); header.copy(entry, 6, 4, 30); entry.writeUInt32LE(offset, 42);
+    records.push(header, name, file.bytes); directory.push(entry, name);
+    offset += header.length + name.length + file.bytes.length;
+  }
+  const central = Buffer.concat(directory), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(central.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...records, central, end]);
 }
