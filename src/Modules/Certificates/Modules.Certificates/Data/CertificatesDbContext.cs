@@ -18,6 +18,8 @@ public sealed class CertificatesDbContext(
 {
     public DbSet<CertificateTemplateVersion> TemplateVersions => Set<CertificateTemplateVersion>();
     public DbSet<CertificateRosterOperation> RosterOperations => Set<CertificateRosterOperation>();
+    public DbSet<CertificateOrder> Orders => Set<CertificateOrder>();
+    public DbSet<CertificateOrderLine> OrderLines => Set<CertificateOrderLine>();
     public DbSet<CertificateImport> Imports => Set<CertificateImport>();
     public DbSet<CertificateBatch> Batches => Set<CertificateBatch>();
     public DbSet<CertificateDraft> Drafts => Set<CertificateDraft>();
@@ -78,6 +80,17 @@ public sealed class CertificatesDbContext(
         batch.HasOne<CertificateTemplateVersion>().WithMany()
             .HasForeignKey(x => x.TemplateVersionId).OnDelete(DeleteBehavior.Restrict);
 
+        var order = modelBuilder.Entity<CertificateOrder>();
+        order.Property(o => o.HistoryJson).HasColumnType("jsonb").HasDefaultValue("[]");
+        order.HasIndex(o => o.QuoteId).IsUnique();
+        order.HasIndex(o => new { o.Status, o.DeadlineUtc });
+        order.HasOne<CertificateBatch>().WithMany().HasForeignKey(o => o.BatchId);
+        order.HasOne<CertificateRosterOperation>().WithMany().HasForeignKey(o => o.QuoteId).OnDelete(DeleteBehavior.Restrict);
+        var line = modelBuilder.Entity<CertificateOrderLine>();
+        line.HasKey(l => new { l.OrderId, l.Number });
+        line.HasOne<CertificateOrder>().WithMany().HasForeignKey(l => l.OrderId);
+        line.HasIndex(l => new { l.BatchId, l.Number }).IsUnique().HasFilter("\"Billable\" AND \"PdfFileId\" IS NOT NULL");
+
         var import = modelBuilder.Entity<CertificateImport>();
         import.Property<string>("TenantId").HasMaxLength(64);
         import.Property(x => x.IdempotencyKey).HasMaxLength(128);
@@ -101,6 +114,7 @@ public sealed class CertificatesDbContext(
         review.HasOne<CertificateImport>().WithMany().HasForeignKey(x => x.ImportId);
         review.Property(x => x.RequestJson).HasColumnType("jsonb");
         review.Property(x => x.ResultJson).HasColumnType("jsonb");
+        review.Property(x => x.ReceiptJson).HasColumnType("jsonb");
         review.Property(x => x.IssuesJson).HasColumnType("jsonb");
         review.Property(x => x.RowGroupsJson).HasColumnType("jsonb");
         review.Property(x => x.OverridesJson).HasColumnType("jsonb");

@@ -20,5 +20,9 @@ public sealed class CertificateRosterOperation : IAuditExempt
     public string? ErrorCode { get; set; }
     public string? IssuesJson { get; set; }
     public string? RowGroupsJson { get; set; }
+    public string? ReceiptJson { get; set; }
+    public Guid[] PublishedFileIds { get; set; } = [];
+    public int TotalRows { get; set; }
+    public int CompletedRows { get; set; }
     public string? OverridesJson { get; set; }
 }

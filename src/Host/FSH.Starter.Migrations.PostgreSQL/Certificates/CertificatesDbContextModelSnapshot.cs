@@ -336,6 +336,144 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.HasAnnotation("Finbuckle:MultiTenant", true);
                 });
 
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateOrder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("BatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CreemCheckoutId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CreemCheckoutUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CreemProductId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CreemTransactionId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("DeadlineUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("HistoryJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValue("[]");
+
+                    b.Property<DateTime?>("LastProviderCheckUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LatestJobId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("NextProviderCheckUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("PaymentEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProviderReceipt")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("ProviderUnavailable")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("QuoteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("QuotedAmountMinor")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("SettledAmountMinor")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("UnitAmountMinor")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("ValidationId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BatchId");
+
+                    b.HasIndex("QuoteId", "TenantId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Orders_QuoteId");
+
+                    b.HasIndex("Status", "DeadlineUtc");
+
+                    b.ToTable("Orders", "certificates");
+
+                    b.HasAnnotation("Finbuckle:MultiTenant", true);
+                });
+
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateOrderLine", b =>
+                {
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("BatchId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Billable")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ErrorCode")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("LastAttemptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PdfFileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ReservedFileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("OrderId", "Number");
+
+                    b.HasIndex("BatchId", "Number", "TenantId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_OrderLines_BatchId_Number")
+                        .HasFilter("\"Billable\" AND \"PdfFileId\" IS NOT NULL");
+
+                    b.ToTable("OrderLines", "certificates");
+
+                    b.HasAnnotation("Finbuckle:MultiTenant", true);
+                });
+
             modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateRosterOperation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -344,6 +482,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
 
                     b.Property<Guid>("BatchId")
                         .HasColumnType("uuid");
+
+                    b.Property<int>("CompletedRows")
+                        .HasColumnType("integer");
 
                     b.Property<string>("ErrorCode")
                         .HasColumnType("text");
@@ -367,6 +508,13 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                         .HasColumnType("text");
 
                     b.Property<string>("OverridesJson")
+                        .HasColumnType("jsonb");
+
+                    b.PrimitiveCollection<Guid[]>("PublishedFileIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<string>("ReceiptJson")
                         .HasColumnType("jsonb");
 
                     b.Property<string>("RequestHash")
@@ -397,6 +545,9 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<int>("TotalRows")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -490,6 +641,30 @@ namespace FSH.Starter.Migrations.PostgreSQL.Certificates
                     b.HasOne("FSH.Modules.Certificates.Domain.CertificateBatch", null)
                         .WithMany()
                         .HasForeignKey("BatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateOrder", b =>
+                {
+                    b.HasOne("FSH.Modules.Certificates.Domain.CertificateBatch", null)
+                        .WithMany()
+                        .HasForeignKey("BatchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FSH.Modules.Certificates.Domain.CertificateRosterOperation", null)
+                        .WithMany()
+                        .HasForeignKey("QuoteId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FSH.Modules.Certificates.Domain.CertificateOrderLine", b =>
+                {
+                    b.HasOne("FSH.Modules.Certificates.Domain.CertificateOrder", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
