@@ -71,6 +71,7 @@ public sealed class RosterValidationWorker(IServiceScopeFactory scopes, IMultiTe
                 import.AcknowledgedWarnings = [];
             }
             batch.ValidationId = job.Id;
+            batch.PreviewId = null;
             job.Status = "succeeded";
             job.ResultRevision = batch.DataRevision;
             job.ResultJson = JsonSerializer.Serialize(new { validationId = job.Id, dataRevision = batch.DataRevision, counts });
