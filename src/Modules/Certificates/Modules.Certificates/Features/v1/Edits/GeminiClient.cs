@@ -68,7 +68,7 @@ public sealed class GeminiClient(HttpClient client)
         request.Headers.Add("x-goog-api-key", key);
         request.Content = JsonContent.Create(payload);
         using var response = await client.SendAsync(request, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        CertificateTextEditor.EnsureProviderSuccess(response);
         return await response.Content.ReadFromJsonAsync<JsonElement>(ct).ConfigureAwait(false);
     }
 }

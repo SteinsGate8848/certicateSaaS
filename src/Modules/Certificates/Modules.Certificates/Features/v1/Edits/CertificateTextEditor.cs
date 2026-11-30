@@ -68,11 +68,7 @@ public sealed class CertificateTextEditor(HttpClient client, GeminiClient gemini
             messages = new[] { new { role = "system", content = instructions }, new { role = "user", content = JsonSerializer.Serialize(input) } }
         });
         using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
-        {
-            throw new StudioException(503, "AI_NOT_CONFIGURED");
-        }
-        response.EnsureSuccessStatusCode();
+        EnsureProviderSuccess(response);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken).ConfigureAwait(false);
         string? content = null;
         if (body.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0
@@ -83,6 +79,23 @@ public sealed class CertificateTextEditor(HttpClient client, GeminiClient gemini
         }
         return new ModelReply(content ?? "", body.GetProperty("model").GetString(), body.GetProperty("id").GetString(),
             body.TryGetProperty("usage", out var usage) ? usage.GetRawText() : null);
+    }
+
+    /// <summary>Maps upstream HTTP failures to operational codes without storing provider bodies or credentials.</summary>
+    internal static void EnsureProviderSuccess(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+        string code = response.StatusCode switch
+        {
+            System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden => "AI_NOT_CONFIGURED",
+            System.Net.HttpStatusCode.PaymentRequired => "AI_PROVIDER_QUOTA_EXCEEDED",
+            System.Net.HttpStatusCode.TooManyRequests => "AI_PROVIDER_RATE_LIMITED",
+            _ => "AI_PROVIDER_FAILED"
+        };
+        throw new StudioException(503, code);
     }
 }
 

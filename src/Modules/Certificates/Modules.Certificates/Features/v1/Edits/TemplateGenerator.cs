@@ -8,8 +8,12 @@ using Microsoft.Extensions.Logging;
 
 namespace FSH.Modules.Certificates.Features.v1.Edits;
 
-public sealed class TemplateGenerator(CertificateTextEditor text, GeminiClient gemini, DraftImageTransfer images, ILogger<TemplateGenerator> logger)
+public sealed partial class TemplateGenerator(CertificateTextEditor text, GeminiClient gemini, DraftImageTransfer images, ILogger<TemplateGenerator> logger)
 {
+    /// <summary>Logs the failed image operation using safe identifiers and its classified error.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Decoration unavailable for certificate job {JobId} using {ModelId}: {ErrorCode}")]
+    private static partial void LogDecorationFailure(ILogger logger, Guid jobId, string? modelId, string errorCode);
+
     private static readonly JsonElement StyleSchema = JsonSerializer.Deserialize<JsonElement>("""
         {"type":"object","properties":{"palette":{"type":"string"},"border":{"type":"string"},"textHierarchy":{"type":"string"},"placementNotes":{"type":"string"}},"required":["palette","border","textHierarchy","placementNotes"]}
         """);
@@ -118,7 +122,7 @@ public sealed class TemplateGenerator(CertificateTextEditor text, GeminiClient g
                 job.PendingReply = reply.Content;
                 job.ActualModel = reply.Model;
                 job.ProviderRequestId = reply.RequestId;
-                job.RecordGenerationCall("layout", reply.Model, reply.RequestId, reply.Usage);
+                job.RecordGenerationCall(job.Attempts == 1 ? "layout1" : "layout2", reply.Model, reply.RequestId, reply.Usage);
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
             }
             try
@@ -167,7 +171,10 @@ public sealed class TemplateGenerator(CertificateTextEditor text, GeminiClient g
         catch (Exception error) when (error is HttpRequestException or JsonException or StudioException or FormatException or InvalidOperationException or KeyNotFoundException
             or FSH.Framework.Core.Exceptions.CustomException || (error is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            logger.LogWarning(error, "Decoration unavailable for certificate job {JobId} using {ModelId}", job.Id, job.ImageModel);
+            string code = error is StudioException problem ? problem.Code : "AI_PROVIDER_FAILED";
+            // Storage can fail after the paid call was checkpointed. Preserve its reported usage.
+            job.RecordGenerationFailure("decoration", job.ImageModel, code);
+            LogDecorationFailure(logger, job.Id, job.ImageModel, code);
             return null;
         }
     }

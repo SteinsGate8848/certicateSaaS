@@ -14,8 +14,12 @@ using Microsoft.Extensions.Logging;
 
 namespace FSH.Modules.Certificates.Features.v1.Edits;
 
-public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<AppTenantInfo> tenants, IJobService queue, ILogger<EditWorker> logger)
+public sealed partial class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<AppTenantInfo> tenants, IJobService queue, ILogger<EditWorker> logger)
 {
+    /// <summary>Logs stable diagnostic identifiers without persisting provider messages or private request URLs.</summary>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Certificate edit {JobId} failed with {ErrorCode} for model {ModelId}")]
+    private static partial void LogEditFailure(ILogger logger, Guid jobId, string errorCode, string modelId);
+
     /// <summary>Scans for queued jobs or expired leases and enqueues up to 100 jobs per kind and tenant, including unfinished roster validations.</summary>
     /// <param name="cancellationToken">Cancellation token supplied by the caller.</param>
     /// <returns>Completes after scheduling this recovery pass. Each execution must still claim the job.</returns>
@@ -148,14 +152,17 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
             {
                 "AI_OUTPUT_INVALID" => "The edit failed validation.",
                 "AI_NOT_CONFIGURED" => "Check the text provider configuration and API credential.",
+                "AI_PROVIDER_QUOTA_EXCEEDED" => "The provider account allowance has been exhausted.",
+                "AI_PROVIDER_RATE_LIMITED" => "The provider is rate-limiting requests. Retry later.",
                 _ => "The text provider could not complete this edit."
             };
-            job.ErrorJson = JsonSerializer.Serialize(new JobError(code, message, code == "AI_PROVIDER_FAILED"));
+            job.ErrorJson = JsonSerializer.Serialize(new JobError(code, message, code is "AI_PROVIDER_FAILED" or "AI_PROVIDER_RATE_LIMITED"));
             job.Status = "failed";
-            logger.LogError(error, "Certificate edit {JobId} failed with {ErrorCode} for model {ModelId}", job.Id, code, job.ModelId);
+            LogEditFailure(logger, job.Id, code, job.ModelId);
         }
 
         // LeaseId is a concurrency token: a timed-out worker cannot overwrite its successor.
+        job.RecordCompletion(DateTime.UtcNow);
         job.LeaseUntilUtc = null;
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         if (logger.IsEnabled(LogLevel.Information))
@@ -192,7 +199,7 @@ public sealed class EditWorker(IServiceScopeFactory scopes, IMultiTenantStore<Ap
                 job.PendingReply = reply.Content;
                 job.ActualModel = reply.Model;
                 job.ProviderRequestId = reply.RequestId;
-                job.TokenUsage = reply.Usage;
+                job.RecordGenerationCall(job.Attempts == 1 ? "text1" : "text2", reply.Model, reply.RequestId, reply.Usage);
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
             }
             try

@@ -36,14 +36,35 @@ public sealed class CertificateEditJob
     public string? TokenUsage { get; set; }
 
     /// <summary>Records the model, request ID and token counts for one completed generation step. Provider replies and image bytes are excluded.</summary>
-    public void RecordGenerationCall(string step, string? model, string? requestId, string? usage)
+    public void RecordGenerationCall(string step, string? model, string? requestId, string? usage, string? errorCode = null)
     {
         var calls = TokenUsage is null ? new JsonObject() : JsonNode.Parse(TokenUsage)!.AsObject();
         calls[step] = new JsonObject
         {
-            ["model"] = model, ["requestId"] = requestId, ["usage"] = usage is null ? null : JsonNode.Parse(usage)
+            ["model"] = model, ["requestId"] = requestId, ["usage"] = usage is null ? null : JsonNode.Parse(usage), ["errorCode"] = errorCode
         };
         TokenUsage = calls.ToJsonString();
+    }
+
+    /// <summary>Marks a failed generation step, retaining any usage checkpoint from before a storage failure.</summary>
+    internal void RecordGenerationFailure(string step, string? model, string code)
+    {
+        var calls = TokenUsage is null ? new JsonObject() : JsonNode.Parse(TokenUsage)!.AsObject();
+        if (calls[step] is not JsonObject checkpoint)
+        {
+            RecordGenerationCall(step, model, null, null, code);
+            return;
+        }
+        checkpoint["errorCode"] = code;
+        TokenUsage = calls.ToJsonString();
+    }
+
+    /// <summary>Persists end-to-end milliseconds, including queue and recovery time, alongside the existing provider usage.</summary>
+    internal void RecordCompletion(DateTime completedUtc)
+    {
+        var usage = TokenUsage is null ? new JsonObject() : JsonNode.Parse(TokenUsage)!.AsObject();
+        usage["elapsedMs"] = Math.Max(0L, (long)(completedUtc - CreatedUtc).TotalMilliseconds);
+        TokenUsage = usage.ToJsonString();
     }
 
     /// <summary>Builds a polling reference from the persisted job status.</summary>
