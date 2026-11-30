@@ -48,9 +48,9 @@ export function Sidebar() {
   const visibleSections: NavSection[] = useMemo(() => {
     const granted = permissionsHydrated ? (userPermissions ?? []) : [];
     return sections
-      .map((s) => ({ ...s, items: filterNavSpec(s.items, granted) }))
+      .map((s) => ({ ...s, items: filterNavSpec(s.items, granted, user?.tenant) }))
       .filter((s) => s.items.length > 0);
-  }, [permissionsHydrated, userPermissions]);
+  }, [permissionsHydrated, userPermissions, user?.tenant]);
 
   // Single-select accordion: which section is currently open.
   const [openSection, setOpenSection] = useState<string | null>(() =>

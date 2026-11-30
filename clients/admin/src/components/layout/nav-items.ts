@@ -1,6 +1,7 @@
 import {
   Activity,
   Building2,
+  FileBadge2,
   LayoutDashboard,
   Receipt,
   ScrollText,
@@ -14,6 +15,7 @@ import {
 import type { ParseKeys } from "i18next";
 import {
   AuditingPermissions,
+  CertificateOperationsPermissions,
   BillingPermissions,
   IdentityPermissions,
   MultitenancyPermissions,
@@ -30,6 +32,7 @@ export type NavSpec = {
   icon: LucideIcon;
   /** One or more permissions the user must hold to see this item. */
   perms?: readonly string[];
+  rootOnly?: boolean;
 };
 
 /** A collapsible section that groups related NavSpecs. `caption` is a `nav` key. */
@@ -97,6 +100,13 @@ export const sections: NavSection[] = [
     icon: Activity,
     items: [
       {
+        to: "/operations/certificates",
+        label: "certificateJobs",
+        icon: FileBadge2,
+        perms: [CertificateOperationsPermissions.View],
+        rootOnly: true,
+      },
+      {
         to: "/billing",
         label: "billing",
         icon: Receipt,
@@ -152,8 +162,9 @@ export function isNavItemActive(item: NavSpec, pathname: string): boolean {
 }
 
 /** Filter nav items (and sections) based on granted permissions. */
-export function filterNavSpec(items: NavSpec[], granted: readonly string[]): NavSpec[] {
+export function filterNavSpec(items: NavSpec[], granted: readonly string[], tenant?: string): NavSpec[] {
   return items.filter((item) => {
+    if (item.rootOnly && tenant !== "root") return false;
     if (!item.perms || item.perms.length === 0) return true;
     return item.perms.every((p) => granted.includes(p));
   });

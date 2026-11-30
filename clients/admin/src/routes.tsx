@@ -9,6 +9,7 @@ import { DashboardPage } from "@/pages/dashboard";
 import { NotFoundPage } from "@/pages/not-found";
 import { loadNamespaces, type LazyNamespace } from "@/i18n";
 import {
+  CertificateOperationsPermissions,
   AuditingPermissions,
   BillingPermissions,
   IdentityPermissions,
@@ -45,6 +46,7 @@ const InvoicesListPage = lazyNamed(() => import("@/pages/billing/invoices-list")
 const InvoiceDetailPage = lazyNamed(() => import("@/pages/billing/invoice-detail"), "InvoiceDetailPage", ["billing"]);
 const TopupsListPage = lazyNamed(() => import("@/pages/billing/topups-list"), "TopupsListPage", ["billing"]);
 const AuditsListPage = lazyNamed(() => import("@/pages/audits/list"), "AuditsListPage", ["audits"]);
+const CertificateJobsPage = lazyNamed(() => import("@/pages/certificates/jobs"), "CertificateJobsPage", ["certificateJobs"]);
 const HealthPage = lazyNamed(() => import("@/pages/health/page"), "HealthPage", ["health"]);
 const ImpersonationListPage = lazyNamed(() => import("@/pages/impersonation/list"), "ImpersonationListPage", ["impersonation"]);
 const WebhooksListPage = lazyNamed(() => import("@/pages/webhooks/list"), "WebhooksListPage", ["webhooks"]);
@@ -155,6 +157,15 @@ export const router = createBrowserRouter([
             element: (
               <RouteGuard perms={[IdentityPermissions.Roles.View]}>
                 <RoleDetailPage />
+              </RouteGuard>
+            ),
+          },
+
+          {
+            path: "operations/certificates",
+            element: (
+              <RouteGuard rootOnly perms={[CertificateOperationsPermissions.View]}>
+                <CertificateJobsPage />
               </RouteGuard>
             ),
           },

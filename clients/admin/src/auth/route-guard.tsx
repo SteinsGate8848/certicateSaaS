@@ -11,6 +11,7 @@ type RouteGuardProps = {
    * ProtectedRoute itself only handles the auth-vs-anonymous question.
    */
   perms: readonly string[];
+  rootOnly?: boolean;
   children: ReactNode;
 };
 
@@ -24,7 +25,7 @@ type RouteGuardProps = {
  * flight (permissionsHydrated=false), we render a quiet loading slug instead
  * of 403 to avoid a flash of "access denied" on first paint.
  */
-export function RouteGuard({ perms, children }: RouteGuardProps) {
+export function RouteGuard({ perms, rootOnly, children }: RouteGuardProps) {
   const { user, permissionsHydrated } = useAuth();
   const { t } = useTranslation("common");
 
@@ -39,6 +40,8 @@ export function RouteGuard({ perms, children }: RouteGuardProps) {
       </div>
     );
   }
+
+  if (rootOnly && user?.tenant !== "root") return <ForbiddenView />;
 
   const granted = user?.permissions ?? [];
   const missing = perms.filter((p) => !granted.includes(p));

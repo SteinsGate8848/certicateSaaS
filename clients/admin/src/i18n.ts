@@ -41,6 +41,7 @@ const LAZY_CATALOGS = {
   tenants: () => import("@/locales/en-US/tenants.json"),
   webhooks: () => import("@/locales/en-US/webhooks.json"),
   audits: () => import("@/locales/en-US/audits.json"),
+  certificateJobs: () => import("@/locales/en-US/certificateJobs.json"),
   health: () => import("@/locales/en-US/health.json"),
 } satisfies Record<string, () => Promise<{ default: Catalog }>>;
 

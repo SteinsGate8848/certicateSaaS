@@ -6,6 +6,7 @@
   "roles": "Roles",
   "impersonation": "Impersonation",
   "operations": "Operations",
+  "certificateJobs": "Certificate jobs",
   "billing": "Billing",
   "webhooks": "Webhooks",
   "audits": "Audits",

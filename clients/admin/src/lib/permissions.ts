@@ -61,6 +61,10 @@ export const BillingPermissions = Object.freeze({
   Manage: "Permissions.Billing.Manage",
 } as const);
 
+export const CertificateOperationsPermissions = Object.freeze({
+  View: "Permissions.Certificates.Operations.View",
+} as const);
+
 export const AuditingPermissions = Object.freeze({
   AuditTrails: {
     View: "Permissions.AuditTrails.View",
@@ -100,6 +104,14 @@ export type PermissionGroup = {
 };
 
 export const PERMISSION_CATALOG: readonly PermissionGroup[] = [
+  {
+    key: "certificateJobs",
+    category: "Certificate jobs",
+    blurb: "Look up certificate jobs across organizations.",
+    entries: [
+      { name: CertificateOperationsPermissions.View, description: "Look up certificate jobs", root: true },
+    ],
+  },
   {
     key: "tenants",
     category: "Tenants",

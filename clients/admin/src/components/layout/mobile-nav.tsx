@@ -79,9 +79,9 @@ export function MobileNavRoot() {
   const visibleSections: NavSection[] = useMemo(() => {
     const granted = permissionsHydrated ? (userPermissions ?? []) : [];
     return sections
-      .map((s) => ({ ...s, items: filterNavSpec(s.items, granted) }))
+      .map((s) => ({ ...s, items: filterNavSpec(s.items, granted, user?.tenant) }))
       .filter((s) => s.items.length > 0);
-  }, [permissionsHydrated, userPermissions]);
+  }, [permissionsHydrated, userPermissions, user?.tenant]);
 
   const [openSection, setOpenSection] = useState<string | null>(() =>
     findSectionForPath(location.pathname),
