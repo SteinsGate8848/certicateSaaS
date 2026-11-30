@@ -16,6 +16,32 @@ const TOKEN_RESPONSE = {
   refreshTokenExpiresAt: "2099-01-08T00:00:00Z",
 };
 
+test("a private demo account waits for the configured password", async ({ page }) => {
+  await mockJsonResponse(page, "**/config.json", { defaultTenant: "root", demoMode: true, demoPasswordRequired: true });
+  await mockJsonResponse(page, "**/api/v1/identity/token/issue", TOKEN_RESPONSE);
+  const attempts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/identity/token/issue")) {
+      attempts.push(request.postDataJSON().password);
+    }
+  });
+
+  await page.goto("/login");
+  await page.getByRole("button", { name: /sign in with a demo account/i }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /SuperAdmin/i }).click();
+
+  await expect(page.getByRole("status")).toContainText("Enter the password");
+  await expect(page.getByLabel("Email")).toHaveValue("superadmin@root.com");
+  const submit = page.getByRole("button", { name: /^sign in$/i });
+  await expect(submit).toBeDisabled();
+  expect(attempts).toEqual([]);
+
+  await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+  await submit.click();
+  await expect.poll(() => attempts).toEqual(["fixture-password"]);
+});
+
 test.describe("admin login", () => {
   test("renders the FSH brand lockup + the welcome form", async ({ page }) => {
     await page.goto("/login");
@@ -86,6 +112,7 @@ test.describe("admin login", () => {
   });
 
   test("DEV demo dialog lists the superadmin account and signs in on pick", async ({ page }) => {
+    await mockJsonResponse(page, "**/config.json", { defaultTenant: "root", demoPasswordRequired: false });
     await mockJsonResponse(page, "**/api/v1/identity/token/issue", TOKEN_RESPONSE);
     await page.goto("/login");
 

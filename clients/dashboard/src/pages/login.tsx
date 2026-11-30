@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, type Path } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Sparkles, TimerOff } from "lucide-react";
 import { useAuth } from "@/auth/use-auth";
@@ -17,16 +17,14 @@ import { cn } from "@/lib/cn";
 import { env } from "@/env";
 import type { DemoAccount } from "@/pages/login.demo-accounts";
 
-type LocationState = { from?: { pathname: string } };
+type LocationState = { from?: Path };
 type Credentials = { email: string; password: string; tenant: string };
 
 // ────────────────────────────────────────────────────────────────────────
 // Login — dentalOS "welcome back" card on rose+saffron atmospheric orbs
 // (chrome supplied by AuthShell, shared with the rest of the auth flow).
 // FSH stays multi-tenant, so the Tenant field leads the form; Email +
-// Password follow. The demo picker ("Step into any role") signs in
-// instantly and is gated on the runtime demoMode flag — on in staging,
-// off in production.
+// Password follow. The runtime demoMode flag controls the demo picker.
 // ────────────────────────────────────────────────────────────────────────
 
 export function LoginPage() {
@@ -34,7 +32,7 @@ export function LoginPage() {
   const { isAuthenticated, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as LocationState | null)?.from?.pathname ?? "/";
+  const from = (location.state as LocationState | null)?.from ?? "/";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -45,8 +43,9 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   // Surface why the previous session ended (read-and-clear, one-shot):
   // consumed once on mount by the lazy initializer.
-  const [signedOutForInactivity] = useState(() => consumeSignedOutReason() === "inactivity");
-  const notice = signedOutForInactivity ? t("login.inactivityNotice") : null;
+  const [notice, setNotice] = useState<"login.inactivityNotice" | "demo.passwordPrompt" | null>(() =>
+    consumeSignedOutReason() === "inactivity" ? "login.inactivityNotice" : null,
+  );
   // Second factor. When the token call answers Identity.TwoFactorRequired the
   // credentials move here (component memory only — never storage) so the code
   // step can repeat the call with them. Cleared on back, on success, and with
@@ -119,12 +118,18 @@ export function LoginPage() {
     await performLogin({ email, password, tenant });
   };
 
-  // Demo picker → reflect the chosen creds in the form, then sign in
-  // instantly. Each demo account carries its own tenant + password.
+  /** Fills the selected account. Private demo environments require the user to supply its password. */
   const onPickDemo = (account: DemoAccount) => {
     setEmail(account.email);
-    setPassword(account.password);
     setTenant(account.tenant);
+    if (env.demoPasswordRequired) {
+      setPassword("");
+      setShowPassword(false);
+      setError(null);
+      setNotice("demo.passwordPrompt");
+      return;
+    }
+    setPassword(account.password);
     void performLogin({ email: account.email, password: account.password, tenant: account.tenant });
   };
 
@@ -157,8 +162,8 @@ export function LoginPage() {
                 role="status"
                 className="mb-5 flex items-start gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)] px-3 py-2.5 text-[12.5px] leading-snug text-[var(--color-muted-foreground)] fsh-enter"
               >
-                <TimerOff className="mt-0.5 size-3.5 shrink-0 text-[var(--color-muted-foreground)]" />
-                <span>{notice}</span>
+                {notice === "login.inactivityNotice" && <TimerOff className="mt-0.5 size-3.5 shrink-0 text-[var(--color-muted-foreground)]" />}
+                <span>{t(notice)}</span>
               </div>
             )}
 

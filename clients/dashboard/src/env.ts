@@ -4,6 +4,8 @@
 type RuntimeConfig = {
   apiBase: string;
   defaultTenant: string;
+  /** Select demo accounts without sending the public fixture password. */
+  demoPasswordRequired: boolean;
   /**
    * Surfaces the "Sign in with a demo account" picker on the login page.
    * A runtime flag (not a build-time VITE_ var) so a single build artifact
@@ -39,6 +41,7 @@ export async function loadRuntimeConfig(): Promise<void> {
   const cfg = (await res.json()) as Partial<RuntimeConfig>;
   cached = {
     apiBase: (cfg.apiBase ?? "").replace(/\/$/, ""),
+    demoPasswordRequired: cfg.demoPasswordRequired === true,
     defaultTenant: cfg.defaultTenant ?? "root",
     demoMode: cfg.demoMode ?? false,
     inactivityIdleMs: positiveOr(cfg.inactivityIdleMs, DEFAULT_INACTIVITY_IDLE_MS),
@@ -58,6 +61,7 @@ function get(): RuntimeConfig {
 
 export const env = {
   get apiBase(): string { return get().apiBase; },
+  get demoPasswordRequired(): boolean { return get().demoPasswordRequired; },
   get defaultTenant(): string { return get().defaultTenant; },
   get demoMode(): boolean { return get().demoMode; },
   get inactivityIdleMs(): number { return get().inactivityIdleMs; },

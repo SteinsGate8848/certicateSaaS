@@ -1,5 +1,6 @@
 {
   "apiBase": "",
+  "demoPasswordRequired": true,
   "defaultTenant": "root",
   "dashboardUrl": "http://localhost:5174",
   "inactivityIdleMs": 600000,

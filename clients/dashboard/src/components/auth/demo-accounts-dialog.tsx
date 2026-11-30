@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { env } from "@/env";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
 import {
@@ -16,8 +17,8 @@ import {
 // ────────────────────────────────────────────────────────────────────────
 // Demo account picker — a two-pane "step into any role" dialog ported from
 // the dentalOS live-demo. Left rail = demo tenants, right pane = that
-// tenant's seeded users. Tapping a user signs in instantly (each demo
-// account carries its own tenant + password). Driven by the static
+// tenant's seeded users. The caller handles the selected account using
+// the deployment's password policy. Driven by the static
 // DEMO_ACCOUNT_GROUPS — no API call, since the login page is anonymous and
 // the API can't safely advertise credentials. Visibility is the caller's
 // responsibility (env.demoMode).
@@ -83,7 +84,7 @@ export function DemoAccountsDialog({ open, onOpenChange, onPick }: DemoAccountsD
             {t("demo.title")}
           </h2>
           <p className="mt-1.5 max-w-[80%] text-[12.5px] leading-relaxed text-muted-foreground/80">
-            {t("demo.subtitle")}
+            {t(env.demoPasswordRequired ? "demo.passwordPrompt" : "demo.subtitle")}
           </p>
         </header>
 

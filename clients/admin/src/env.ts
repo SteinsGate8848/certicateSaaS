@@ -5,6 +5,8 @@
 type RuntimeConfig = {
   apiBase: string;
   defaultTenant: string;
+  /** Select demo accounts without sending the public fixture password. */
+  demoPasswordRequired: boolean;
   dashboardUrl: string;
   /** Idle time (ms) before the inactivity warning appears. Admin = sensitive operator console. */
   inactivityIdleMs: number;
@@ -34,6 +36,7 @@ export async function loadRuntimeConfig(): Promise<void> {
   const cfg = (await res.json()) as Partial<RuntimeConfig>;
   cached = {
     apiBase: (cfg.apiBase ?? "").replace(/\/$/, ""),
+    demoPasswordRequired: cfg.demoPasswordRequired === true,
     defaultTenant: cfg.defaultTenant ?? "root",
     // Dashboard origin used by the impersonation handoff. Dev default
     // mirrors clients/dashboard/package.json's vite port.
@@ -55,6 +58,7 @@ function get(): RuntimeConfig {
 
 export const env = {
   get apiBase(): string { return get().apiBase; },
+  get demoPasswordRequired(): boolean { return get().demoPasswordRequired; },
   get defaultTenant(): string { return get().defaultTenant; },
   get dashboardUrl(): string { return get().dashboardUrl; },
   get inactivityIdleMs(): number { return get().inactivityIdleMs; },

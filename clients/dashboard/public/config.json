@@ -1,5 +1,6 @@
 {
   "apiBase": "",
+  "demoPasswordRequired": true,
   "defaultTenant": "root",
   "demoMode": true,
   "inactivityIdleMs": 1200000,

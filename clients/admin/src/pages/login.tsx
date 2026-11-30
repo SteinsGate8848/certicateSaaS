@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, type Path } from "react-router-dom";
 import {
   AlertCircle,
   ArrowRight,
@@ -28,13 +28,10 @@ import type { DemoAccount } from "@/pages/login.demo-accounts";
 // Login — FSH Admin operator sign-in.
 // Chrome mirrors the dashboard's AuthShell: atmospheric orbs, FSH logo
 // lockup, warm-paper card with backdrop blur.
-// The dev demo button ("Sign in with a demo account") opens the same
-// popup dialog UX the dashboard uses — pick an account → fills
-// tenant/email/password → instant sign-in. Gated on import.meta.env.DEV
-// (admin has no runtime demoMode flag).
+// The development-only picker fills the selected operator's tenant and email.
 // ────────────────────────────────────────────────────────────────────────
 
-type LocationState = { from?: { pathname: string } };
+type LocationState = { from?: Path };
 type Credentials = { email: string; password: string; tenant: string };
 
 export function LoginPage() {
@@ -42,7 +39,7 @@ export function LoginPage() {
   const { isAuthenticated, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as LocationState | null)?.from?.pathname ?? "/";
+  const from = (location.state as LocationState | null)?.from ?? "/";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -54,8 +51,8 @@ export function LoginPage() {
   // Surface why the previous session ended (read-and-clear, one-shot). Read
   // once at mount via the lazy initializer — React keeps the first call's
   // result (StrictMode's discarded second call sees the already-cleared key).
-  const [notice] = useState<string | null>(() =>
-    consumeSignedOutReason() === "inactivity" ? t("login.inactivityNotice") : null,
+  const [notice, setNotice] = useState<"login.inactivityNotice" | "demo.passwordPrompt" | null>(() =>
+    consumeSignedOutReason() === "inactivity" ? "login.inactivityNotice" : null,
   );
   // Second factor. When the token call answers Identity.TwoFactorRequired the
   // credentials move here (component memory only — never storage) so the code
@@ -129,11 +126,18 @@ export function LoginPage() {
     await performLogin({ email, password, tenant });
   };
 
-  // Demo picker → reflect the chosen creds in the form, then sign in instantly.
+  /** Fills the selected account. Private demo environments require the user to supply its password. */
   const onPickDemo = (account: DemoAccount) => {
     setEmail(account.email);
-    setPassword(account.password);
     setTenant(account.tenant);
+    if (env.demoPasswordRequired) {
+      setPassword("");
+      setShowPassword(false);
+      setError(null);
+      setNotice("demo.passwordPrompt");
+      return;
+    }
+    setPassword(account.password);
     void performLogin({ email: account.email, password: account.password, tenant: account.tenant });
   };
 
@@ -207,8 +211,8 @@ export function LoginPage() {
                       role="status"
                       className="mb-5 flex items-start gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-muted)] px-3 py-2.5 text-[12.5px] leading-snug text-[var(--color-muted-foreground)] fsh-enter"
                     >
-                      <TimerOff className="mt-0.5 size-3.5 shrink-0 text-[var(--color-muted-foreground)]" />
-                      <span>{notice}</span>
+                      {notice === "login.inactivityNotice" && <TimerOff className="mt-0.5 size-3.5 shrink-0 text-[var(--color-muted-foreground)]" />}
+                      <span>{t(notice)}</span>
                     </div>
                   )}
 

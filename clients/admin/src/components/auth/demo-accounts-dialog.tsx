@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { env } from "@/env";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, ShieldCheck } from "lucide-react";
 import {
@@ -15,7 +16,7 @@ import { ADMIN_DEMO_ACCOUNTS, type DemoAccount } from "@/pages/login.demo-accoun
 // Admin surfaces a single root/superadmin account (vs. the dashboard's
 // multi-tenant tenant-picker). The layout is a single-pane account list
 // rather than the dashboard's two-pane tenant-rail, since there's only
-// one operator tenant. Tapping an account signs in instantly and closes
+// one operator tenant. Tapping an account selects its identity and closes
 // the dialog. Gating (import.meta.env.DEV) is the caller's responsibility.
 // ────────────────────────────────────────────────────────────────────────
 
@@ -69,7 +70,7 @@ export function DemoAccountsDialog({ open, onOpenChange, onPick }: DemoAccountsD
             {t("demo.title")}
           </h2>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--color-muted-foreground)]/80">
-            {t("demo.subtitle")}
+            {t(env.demoPasswordRequired ? "demo.passwordPrompt" : "demo.subtitle")}
           </p>
         </header>
 

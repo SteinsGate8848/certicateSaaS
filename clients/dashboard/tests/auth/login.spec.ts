@@ -23,6 +23,33 @@ async function setConfig(page: import("@playwright/test").Page, demoMode: boolea
   );
 }
 
+test("a private demo account waits for the configured password", async ({ page }) => {
+  await mockJsonResponse(page, "**/config.json", { defaultTenant: "root", demoMode: true, demoPasswordRequired: true });
+  await mockJsonResponse(page, "**/api/v1/identity/token/issue", TOKEN_RESPONSE);
+  const attempts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/identity/token/issue")) {
+      attempts.push(request.postDataJSON().password);
+    }
+  });
+
+  await page.goto("/login");
+  await page.getByRole("button", { name: /sign in with a demo account/i }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /acme corp/i }).click();
+  await dialog.getByRole("button", { name: /admin@acme\.com/i }).click();
+
+  await expect(page.getByRole("status")).toContainText("Enter the password");
+  await expect(page.getByLabel("Email")).toHaveValue("admin@acme.com");
+  const submit = page.getByRole("button", { name: /^sign in$/i });
+  await expect(submit).toBeDisabled();
+  expect(attempts).toEqual([]);
+
+  await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+  await submit.click();
+  await expect.poll(() => attempts).toEqual(["fixture-password"]);
+});
+
 test.describe("login — page chrome", () => {
   test.beforeEach(async ({ page }) => {
     await setConfig(page, true);
